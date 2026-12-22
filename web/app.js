@@ -155,8 +155,31 @@ function describeDrift({item, added, removed}) {
   if (SINGLE_VALUE.test(item) && added.length && removed.length) return [`${itemName(item)}: changed from ${removed} to ${added}`];
   return [...added.map(entry => `${itemName(item)}: added ${entry}`), ...removed.map(entry => `${itemName(item)}: removed ${entry}`)];
 }
+function snapshotLabel(item) {
+  const when = new Date(item.created_at * 1000).toLocaleString();
+  const op = item.reason.startsWith('change ') && operations.find(o => o.id === item.reason.slice(7));
+  return `${when}: ${op ? describe(op) : {enrolled: 'host enrolled', accepted: 'state accepted'}[item.reason] || 'change confirmed'}`;
+}
+async function loadHistory(id) {
+  const {items} = await api(`/api/v1/hosts/${id}/snapshots`);
+  $('history').hidden = items.length < 2;
+  if (items.length < 2) return;
+  $('history').dataset.host = String(id);
+  for (const [select, index] of [['history-old', 1], ['history-new', 0]]) {
+    $(select).replaceChildren(...items.map(item => new Option(snapshotLabel(item), String(item.id))));
+    $(select).selectedIndex = index;
+  }
+  await compareHistory();
+}
+async function compareHistory() {
+  try {
+    const out = await api(`/api/v1/hosts/${$('history').dataset.host}/snapshots/compare?old=${$('history-old').value}&new=${$('history-new').value}`);
+    const lines = out.changes.flatMap(describeDrift);
+    $('history-list').replaceChildren(...(lines.length ? lines : ['No differences.']).map(line => text('li', line)));
+  } catch (error) { flash(error.message, true); }
+}
 let driftRequest = 0;
-function hideDrift() { driftRequest += 1; $('drift').hidden = true; }
+function hideDrift() { driftRequest += 1; $('drift').hidden = true; $('history').hidden = true; }
 async function loadDrift(id) {
   hideDrift();
   const request = driftRequest;
@@ -171,6 +194,7 @@ async function loadDrift(id) {
     $('drift').hidden = false;
   };
   try {
+    await loadHistory(id);
     const out = await api(`/api/v1/hosts/${id}/drift`);
     if (!out.expected) { show('No expected state is saved for this host yet. Review the rules below, then accept them.', [], out.digest); return; }
     const lines = out.changes.flatMap(describeDrift);
@@ -284,6 +308,35 @@ $('password-form').addEventListener('submit', async (event) => {
     flash('Password changed. Other sessions were signed out.');
   } catch (error) { flash(error.message, true); }
 });
+async function download(path, fallback) {
+  try {
+    const response = await fetch(path, {credentials: 'same-origin', cache: 'no-store'});
+    if (!response.ok) { if (response.status === 401) showLogin(); throw new Error(`Download failed: HTTP ${response.status}`); }
+    const link = document.createElement('a'), url = URL.createObjectURL(await response.blob());
+    link.href = url;
+    link.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || fallback;
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await reload();
+  } catch (error) { flash(error.message, true); }
+}
+$('export-audit').addEventListener('click', () => download('/api/v1/audit/export', 'nixfence-audit.csv'));
+$('backup-download').addEventListener('click', () => download('/api/v1/backup', 'nixfence.sqlite3'));
+$('backup-restore').addEventListener('click', () => $('backup-file').click());
+$('backup-file').addEventListener('change', async () => {
+  const file = $('backup-file').files[0];
+  if (!file) return;
+  try {
+    if (!confirm(`Restore ${file.name}?\nHosts, changes and saved states in NixFence are replaced. The audit trail and your password are kept. No managed host is changed.`)) return;
+    const response = await fetch('/api/v1/restore', {method: 'POST', credentials: 'same-origin', body: file,
+      headers: {'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrf}});
+    const out = await response.json().catch(() => ({}));
+    if (!response.ok) { if (response.status === 401) showLogin(); throw new Error(out.detail || `HTTP ${response.status}`); }
+    $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); hideDrift();
+    delete $('fw-zone').dataset.host;
+    await reload(); flash(`Backup restored: ${out.hosts} hosts, ${out.operations} changes, ${out.snapshots} saved states.`);
+  } catch (error) { flash(error.message, true); } finally { $('backup-file').value = ''; }
+});
+for (const id of ['history-old', 'history-new']) $(id).addEventListener('change', compareHistory);
 $('refresh').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('load-hosts').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('host-form').addEventListener('submit', async (event) => {

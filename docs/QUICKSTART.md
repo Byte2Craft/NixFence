@@ -48,7 +48,7 @@ The default image is `byte2craft/nixfence-community:0.3.0-beta.1` once published
 
 ## 5. Backups and local access
 
-The database is in Docker volume `nixfence_data`. Back up the volume using an SQLite-consistent method (SQLite `.backup` or an offline snapshot) before upgrades, and separately back up the administrator password and SSH identity securely. Do not place secrets inside the source repository.
+The database is in Docker volume `nixfence_data`. Download a backup in the panel under **Backup** before upgrades (from 0.4 on; for older versions copy the volume while the container is stopped), and separately back up the administrator password and SSH identity securely. Do not place secrets inside the source repository.
 
 For remote administration, use an SSH tunnel to the Docker host rather than exposing port 8080:
 

@@ -1,10 +1,15 @@
 """NixFence Community: authenticated host inventory and safe limited operations."""
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import secrets
+import tempfile
 import time
+from datetime import datetime, timezone
 from ipaddress import ip_network
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -12,9 +17,12 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, drift
+from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
 from .database import Database
 from .engine import analyze_policy
@@ -23,6 +31,9 @@ from .models import FirewallPolicy, PolicyAnalysis
 from .remote import (ChangeError, RemoteError, call, confirm_change, expire_operations,
                      inspect, revert_change, stage_change, verify_change)
 from .ssh import Host, SSH
+
+
+MAX_BACKUP_BYTES = 256 * 1024 * 1024
 
 
 class Strict(BaseModel):
@@ -297,6 +308,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         except RemoteError as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    @app.get("/api/v1/hosts/{host_id}/snapshots")
+    def snapshots(host_id: int, _user: dict = Depends(session)):
+        load_host(host_id)
+        return {"items": db.rows("SELECT id,created_at,reason FROM snapshots WHERE host_id=? ORDER BY id DESC",
+                                 (host_id,))}
+
+    @app.get("/api/v1/hosts/{host_id}/snapshots/compare")
+    def compare_snapshots(host_id: int, old: int, new: int, _user: dict = Depends(session)):
+        try:
+            return {"changes": drift.compare_snapshots(db, host_id, old, new)}
+        except ChangeError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
     def stage(host_id: int, kind: str, target: dict, desired: bool, seconds: int) -> dict:
         h = load_host(host_id)
         try:
@@ -358,6 +382,54 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     @app.get("/api/v1/audit")
     def audit(_user: dict = Depends(session)):
         return {"items": db.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 150")}
+
+    @app.get("/api/v1/audit/export")
+    def export_audit(_user: dict = Depends(session)):
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["time_utc", "actor", "action", "host_id", "detail"])
+        for row in db.rows("SELECT * FROM audit ORDER BY id"):
+            when = datetime.fromtimestamp(row["created_at"], timezone.utc).isoformat()
+            writer.writerow([when, row["actor"], row["action"], row["host_id"], row["detail"]])
+        return Response(out.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="nixfence-audit.csv"'})
+
+    def temporary_file() -> Path:
+        # Next to the database: the container's /tmp is small and the rest is read-only.
+        with tempfile.NamedTemporaryFile(dir=db.path.parent, suffix=".tmp", delete=False) as handle:
+            return Path(handle.name)
+
+    @app.get("/api/v1/backup")
+    def backup(_user: dict = Depends(session)):
+        path = temporary_file()
+        try:
+            write_backup(db, path)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        db.audit("backup_created")
+        name = datetime.now(timezone.utc).strftime("nixfence-%Y%m%d-%H%M%S.sqlite3")
+        return FileResponse(path, media_type="application/vnd.sqlite3", filename=name,
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+
+    @app.post("/api/v1/restore")
+    async def restore(request: Request, _user: dict = Depends(write_session)):
+        path = temporary_file()
+        try:
+            size = 0
+            with path.open("wb") as handle:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_BACKUP_BYTES:
+                        raise HTTPException(413, "The backup file is too large")
+                    handle.write(chunk)
+            restored = await run_in_threadpool(restore_backup, db, path)
+        except BackupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        finally:
+            path.unlink(missing_ok=True)
+        await run_in_threadpool(db.audit, "backup_restored", detail=restored)
+        return {"status": "restored", **restored}
 
     @app.post("/api/v1/policies/analyze", response_model=PolicyAnalysis)
     def analyze(policy: FirewallPolicy, _user: dict = Depends(write_session)):
