@@ -73,6 +73,10 @@
           <button class="primary" type="submit">Stage port</button></form>
         <form id="service-form" class="fields"><h3>Allow a service</h3><label>firewalld service <input id="fw-service" list="service-options" placeholder="https" required><datalist id="service-options"></datalist></label>
           <button class="primary" type="submit">Stage service</button></form>
+        <div class="fields" id="policy"><h3>Compare with a policy</h3><p class="muted">Choose a JSON policy file to see which changes would make this zone match it. Nothing is changed until you stage a step.</p>
+          <input type="file" id="policy-file" accept=".json" aria-label="Policy file">
+          <div id="policy-result" hidden><p id="policy-summary"></p><ul id="policy-notes"></ul>
+            <div class="host-table"><table><thead><tr><th>Step</th><th>Action</th></tr></thead><tbody id="policy-rows"></tbody></table></div></div></div>
       </div>
       <div class="panel" id="selinux"><p class="eyebrow">03 / SELINUX</p><h2>SELinux booleans</h2><p class="muted">Read real booleans and toggle one with an independent rollback timer. Staging changes the runtime value; confirmation also saves it across reboots, which can take up to a minute.</p>
         <label>Selected host <select class="host-select" id="selinux-host"><option value="">Select a host</option></select></label>

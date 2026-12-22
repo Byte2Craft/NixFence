@@ -88,6 +88,7 @@ check changes
 check rules
 check ranges
 check group
+check policy
 check selinux
 check drift
 echo "== changes made outside NixFence"

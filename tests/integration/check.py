@@ -7,6 +7,8 @@ from pathlib import Path
 from nixfence import drift, rollout
 from nixfence.config import Settings
 from nixfence.database import Database
+from nixfence.models import FirewallPolicy
+from nixfence.plan import preview
 from nixfence.remote import (HELPER, ChangeError, RemoteError, call, confirm_change, inspect,
                              revert_change, stage_change, verify_change)
 from nixfence.ssh import SSH, Host
@@ -187,6 +189,48 @@ def group_change():
                "rollout finished")
 
 
+def policy():
+    """Follow the previewed steps until the zone matches, then put the zone back."""
+    def rule(name, priority, source, port):
+        return {"id": name, "priority": priority, "source": source, "protocol": "tcp", "destination_port": port,
+                "action": "ACCEPT"}
+
+    def follow(rules):
+        done = []
+        while True:
+            out = preview(FirewallPolicy.model_validate({"name": "it", "rules": rules}), drift.read_state(ssh),
+                          "public", 22)
+            expect(not out["blockers"] and len(done) < 12, f"{len(out['steps'])} steps left")
+            if not out["steps"]:
+                return done, out
+            step = dict(out["steps"][0])
+            allow = step.pop("allow")
+            kind = ("firewall_service" if "service" in step else
+                    "firewall_source_port" if "source" in step else "firewall_port")
+            confirm_change(db, host, ssh, stage_change(db, host, ssh, kind=kind, target=step, desired=allow,
+                                                       seconds=60)["id"])
+            done.append((allow, step.get("service") or step["port"]))
+
+    zone = call(ssh, "zone", "public")
+    services = set(zone["services"]["permanent"]) - {"ssh"}
+    confirm_change(db, host, ssh, stage_change(db, host, ssh, kind="firewall_port", desired=True, seconds=60, target={
+        "zone": "public", "port": 8000, "port_end": 8010, "protocol": "tcp"})["id"])
+    done, out = follow([rule("db4", 1, "10.0.0.0/8", 5432), rule("db6", 2, "fd00::/8", 5432),
+                        rule("app4", 3, "0.0.0.0/0", 8005), rule("app6", 4, "::/0", 8005)])
+    expect(done[:2] == [(True, 5432)] * 2 and done[done.index((False, 8000)) + 1] == (True, 8005),
+           f"access is opened first, and 8005 right after the range around it is closed: {done}")
+    zone = call(ssh, "zone", "public")
+    # 8443 was opened by an earlier check; the policy does not name it, so it is closed as well.
+    expect(zone["ports"]["runtime"] == zone["ports"]["permanent"] == ["8005/tcp"], "only the port of the policy is open")
+    expect(zone["services"]["permanent"] == ["ssh"], "only SSH is left of the services")
+    expect(any("ssh" in item for item in out["kept"]), "the preview says that SSH stays")
+    follow([])
+    for service in sorted(services):
+        confirm_change(db, host, ssh, stage_change(db, host, ssh, kind="firewall_service", desired=True, seconds=60,
+                                                   target={"zone": "public", "service": service})["id"])
+    confirm_change(db, host, ssh, stage(8443, True, 60))
+
+
 def differences():
     found = drift.check(db, host, ssh)["changes"]
     return {f"{change['item']} {sign}{entry}" for change in found
@@ -208,6 +252,8 @@ elif command == "drift":  # the outside changes that must be found, nothing else
     expect(found == set(sys.argv[2:]), f"changes made outside NixFence: {sorted(found) or 'none'}")
 elif command == "group":
     group_change()
+elif command == "policy":
+    policy()
 elif command == "selinux":
     selinux()
 elif command == "recovered":

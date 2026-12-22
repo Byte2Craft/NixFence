@@ -13,6 +13,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Detection of firewall and SELinux changes made outside NixFence, checked when a host is opened in the panel.
 - Comparing saved states, backup and restore, and audit export in the panel.
 - Host groups, and one change across a group that starts with one host and stops on the first failure.
+- Comparing a JSON policy with a zone and staging the resulting changes one by one. ICMP rules, output rules and exceptions to accept rules are not supported.
 - Changing the administrator password from the panel.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
@@ -21,7 +22,6 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Before any change: schedule a host-side independent rollback using systemd-run and verify active timer.
 - Manual revert and inspection; late/failed changes are marked `needs_review`, never assumed recovered.
 - Durable SQLite host inventory, operations and audit metadata.
-- Offline JSON policy analyzer retained (not wired to live apply).
 
 ## Not yet provided
 

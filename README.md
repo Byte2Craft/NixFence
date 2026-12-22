@@ -25,7 +25,7 @@
 - **Real SELinux boolean changes:** Read booleans and stage a runtime toggle; confirming also stores it across reboots, or revert.
 - **Independent host rollback timer:** The host records the original state and starts a systemd timer before a change is applied. A rollback that fails is retried. After a lost connection, "Check host" reads the real outcome from the host.
 - **Authentication and history:** Single-admin login, server-side sessions, HTTP-only cookies, CSRF, login throttling, SQLite audit records.
-- **Offline policy analyzer:** JSON policy validation remains separate from live deployment; analyzer results never trigger SSH commands.
+- **Policies:** Check a JSON policy offline, or compare it with a zone of a host. The comparison only lists changes; each one is staged and confirmed like any other change.
 
 ## Install from Docker Hub (prebuilt image, no local build)
 
