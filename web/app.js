@@ -267,7 +267,7 @@ async function previewPolicy() {
   if (open) { show('Confirm or revert the open change on this host to see the next step.', [], []); return; }
   const out = await api(`/api/v1/hosts/${host}/policy/preview`, 'POST', {zone, policy});
   if (out.blockers.length) { show(`${out.policy} cannot be applied to zone ${zone}:`, out.blockers, []); return; }
-  show(out.steps.length ? `${out.policy}: ${out.steps.length} steps left in zone ${zone} of ${hostLabel(host)}.` : `Zone ${zone} of ${hostLabel(host)} matches ${out.policy}.`,
+  show(out.steps.length ? `${out.policy}, zone ${zone} of ${hostLabel(host)}. Steps left: ${out.steps.length}` : `${out.policy}: nothing left to change in zone ${zone} of ${hostLabel(host)}.`,
     [...out.warnings.map(note => `Warning: ${note}`), ...out.kept], out.steps);
 }
 function snapshotLabel(item) {
@@ -381,9 +381,8 @@ async function stageFirewall(change) {
     const data = {...change, rollback_seconds: Number($('fw-timeout').value)}, scope = $('fw-scope').value;
     if (!confirm(`Stage ${data.allow ? 'ALLOW' : 'REMOVE'} ${ruleName(data)} in zone ${data.zone} on ${scopeText(scope, host)}?\nA remote rollback timer will be started before the runtime rule is changed.`)) return;
     flash(await stageOn(host, scope, data.service ? 'service' : 'firewall', data));
-    await loadZone(host); loadDrift(host);
-  } catch (error) { flash(error.message, true); }
-  await reload();
+    await reload(); await loadZone(host); loadDrift(host);
+  } catch (error) { flash(error.message, true); await reload(); }
 }
 async function operationAction(id, action) {
   const op = operations.find(o => o.id === id);
@@ -465,6 +464,7 @@ $('policy-file').addEventListener('change', async () => {
   const file = $('policy-file').files[0];
   $('policy-result').hidden = true; policy = null;
   if (!file) return;
+  flash('');
   try {
     try { policy = JSON.parse(await file.text()); } catch (_) { throw new Error(`${file.name} is not valid JSON.`); }
     if (!$('fw-zone').dataset.host) await inspectHost(selectedHost('firewall-host')); else await previewPolicy();
