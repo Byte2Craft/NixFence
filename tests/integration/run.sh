@@ -54,6 +54,7 @@ check save-state
 check changes
 check rules
 check ranges
+check group
 check drift
 echo "== changes made outside NixFence"
 on_host firewall-cmd -q --zone=public --add-service=ftp

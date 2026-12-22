@@ -27,8 +27,8 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 
 ## 0.5 — Many hosts
 
-- [ ] Host groups
-- [ ] One change across a group, starting with a canary host and stopping on the first failure
+- [x] Host groups
+- [x] One change across a group, starting with a canary host and stopping on the first failure
 - [ ] Apply a policy from the offline analyzer, with a preview of every change
 
 ## 0.6 — More than one administrator
