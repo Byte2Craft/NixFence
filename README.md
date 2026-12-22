@@ -94,7 +94,7 @@ Do **not** publish a build which Docker Scout reports as vulnerable.
 - The SSH runner rejects unknown or changed host keys. Every target has to be explicitly enrolled and pass real inspections. Only OpenSSH key authentication is used.
 - Any staged change requires the remote systemd timer to become active. Changes are initially **runtime-only**, then made permanent explicitly on confirmation; no blanket `firewall-cmd --reload` is performed.
 - **Remaining risk:** sudo is limited to the host helper, but whoever controls NixFence or its SSH key can still open any firewalld port and toggle any SELinux boolean. An independent security review is required before production use.
-- Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, arbitrary firewall syntax, nftables adapter or HA yet.
+- Only one in-flight change per host; no multi-user RBAC, arbitrary firewall syntax, nftables adapter or HA yet.
 - An unreachable host, malfunctioning systemd timer or crash can defeat rollback. Expired changes are labeled `needs_review`, never automatically declared safe.
 
 See the [full status](docs/STATUS.md), [architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).

@@ -12,6 +12,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Port ranges, with changes refused when firewalld could not undo them exactly.
 - Detection of firewall and SELinux changes made outside NixFence, checked when a host is opened in the panel.
 - Comparing saved states, backup and restore, and audit export in the panel.
+- Host groups, and one change across a group that starts with one host and stops on the first failure.
 - Changing the administrator password from the panel.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
@@ -25,7 +26,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 ## Not yet provided
 
 - An independent security review of the host helper.
-- Other firewall rich rules, zone reconfiguration, nftables adapters, bulk deployments or host groups.
+- Other firewall rich rules, zone reconfiguration or nftables adapters.
 - Multi-user RBAC/SSO, approvals, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
 - Tests on RHEL 9 itself. Automated VM tests cover Rocky 9 and AlmaLinux 9.

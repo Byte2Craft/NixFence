@@ -1,4 +1,4 @@
-"""Back up and restore hosts, changes, saved states and the audit trail.
+"""Back up and restore hosts, groups, changes, saved states and the audit trail.
 
 A backup is a SQLite file without passwords, sessions or keys. Restoring reads known
 columns from it instead of replacing the database file, so an uploaded file cannot
@@ -16,6 +16,8 @@ from .ssh import Host
 
 _COLUMNS = {
     "hosts": ("id", "name", "address", "ssh_port", "ssh_user", "created_at"),
+    "host_groups": ("id", "name"),
+    "group_members": ("group_id", "host_id"),
     "operations": ("id", "host_id", "kind", "target", "desired", "before_runtime", "before_permanent",
                    "status", "expires_at", "created_at", "detail"),
     "snapshots": ("id", "host_id", "created_at", "reason", "state"),
@@ -45,11 +47,13 @@ def restore_backup(db: Database, path: Path) -> dict[str, int]:
         live.execute("BEGIN IMMEDIATE")
         if live.execute(f"SELECT 1 FROM operations WHERE status IN {UNRESOLVED}").fetchone():
             raise BackupError("Confirm or revert every open change before restoring a backup")
+        if live.execute("SELECT 1 FROM rollouts WHERE status='active'").fetchone():
+            raise BackupError("Finish or cancel the current rollout before restoring a backup")
         # The audit trail only grows: a restore must not remove what happened here.
         audit = [tuple(row) for row in live.execute(f"SELECT {','.join(_COLUMNS['audit'])} FROM audit ORDER BY id")]
         known = set(audit)
         rows["audit"] = sorted(audit + [row for row in rows["audit"] if row not in known], key=lambda row: row[0])
-        for table in ("operations", "snapshots", "hosts", "audit"):
+        for table in ("rollouts", "host_groups", "operations", "snapshots", "hosts", "audit"):
             live.execute(f"DELETE FROM {table}")
         try:
             for table, columns in _COLUMNS.items():
@@ -71,7 +75,7 @@ def _read(path: Path) -> dict[str, list[tuple]]:
             tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not {"hosts", "operations", "audit"} <= tables:
                 raise BackupError("This is not a NixFence backup")
-            # Backups from before 0.4 have no saved states.
+            # Older backups have no saved states or groups.
             rows = {table: source.execute(f"SELECT {','.join(columns)} FROM {table}").fetchall()
                     if table in tables else [] for table, columns in _COLUMNS.items()}
     except sqlite3.Error as exc:

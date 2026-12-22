@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from nixfence import drift
+from nixfence import drift, rollout
 from nixfence.config import Settings
 from nixfence.database import Database
 from nixfence.remote import (HELPER, ChangeError, RemoteError, call, confirm_change, inspect,
@@ -170,6 +170,23 @@ def recovered():
     expect(state(boolean) == [True, True], "confirmed boolean survived the reboot")
 
 
+def group_change():
+    """Two entries for the same machine: the second one is reached and already has the change."""
+    db.execute("INSERT OR IGNORE INTO hosts (name,address,ssh_port,ssh_user,created_at) VALUES ('it2',?,?,'nixfence',0)",
+               (ADDRESS, PORT))
+    second = Host(db.one("SELECT id FROM hosts WHERE name='it2'")["id"], "it2", ADDRESS, PORT, "nixfence")
+    machines = {host.id: (host, ssh), second.id: (second, SSH(settings, second))}
+    group = {"id": db.save_group(None, "pair", list(machines)), "name": "pair"}
+    plan = {"kind": "firewall_port", "target": {"zone": "public", "port": 7443, "protocol": "tcp"}, "seconds": 60}
+    for desired in (True, False):
+        state = rollout.start(db, machines.get, group=group, canary=host.id, desired=desired, **plan)
+        expect(state["phase"] == "canary", "rollout waits for the first host")
+        confirm_change(db, host, ssh, state["hosts"][0]["operation_id"])
+        state = rollout.advance(db, machines.get, state["id"])
+        expect([item["status"] for item in state["hosts"]] == ["confirmed", "unchanged"] and state["phase"] == "done",
+               "rollout finished")
+
+
 def differences():
     found = drift.check(db, host, ssh)["changes"]
     return {f"{change['item']} {sign}{entry}" for change in found
@@ -189,6 +206,8 @@ elif command == "save-state":
 elif command == "drift":  # the outside changes that must be found, nothing else
     found = differences()
     expect(found == set(sys.argv[2:]), f"changes made outside NixFence: {sorted(found) or 'none'}")
+elif command == "group":
+    group_change()
 elif command == "selinux":
     selinux()
 elif command == "recovered":

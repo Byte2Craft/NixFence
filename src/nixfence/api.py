@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import secrets
+import sqlite3
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, drift
+from . import __version__, drift, rollout
 from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
 from .database import Database
@@ -94,6 +95,36 @@ class SELinuxChange(Strict):
     name: str = Field(min_length=1, max_length=128)
     enabled: bool
     rollback_seconds: int = Field(default=300, ge=120, le=900)
+
+
+class GroupData(Strict):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    host_ids: list[int] = Field(max_length=1000)
+
+
+class RolloutCreate(Strict):
+    group_id: int
+    first_host_id: int
+    change: FirewallChange | ServiceChange | SELinuxChange
+
+
+def _operation(data: FirewallChange | ServiceChange | SELinuxChange) -> dict:
+    """The arguments of stage_change for a requested change."""
+    if isinstance(data, SELinuxChange):
+        return {"kind": "selinux_boolean", "target": {"name": data.name}, "desired": data.enabled,
+                "seconds": data.rollback_seconds}
+    target: dict = {"zone": data.zone}
+    if isinstance(data, ServiceChange):
+        kind = "firewall_service"
+        target["service"] = data.service
+    else:
+        kind = "firewall_port" if data.source is None else "firewall_source_port"
+        target.update(port=data.port, protocol=data.protocol)
+        if data.port_end is not None:
+            target["port_end"] = data.port_end
+        if data.source is not None:
+            target["source"] = data.source
+    return {"kind": kind, "target": target, "desired": data.allow, "seconds": data.rollback_seconds}
 
 
 def _hash(token: str) -> str:
@@ -223,7 +254,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
                                  "audit trail", "detection of changes made outside NixFence", "offline policy analysis"],
-                "limitations": ["single-admin", "one change at a time",
+                "limitations": ["single-admin", "one open change per host",
                                 "no cross-distribution production validation yet"]}
 
     @app.get("/api/v1/hosts")
@@ -321,10 +352,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         except ChangeError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    def stage(host_id: int, kind: str, target: dict, desired: bool, seconds: int) -> dict:
+    def stage(host_id: int, data) -> dict:
         h = load_host(host_id)
         try:
-            return stage_change(db, h, ssh_factory(h), kind=kind, target=target, desired=desired, seconds=seconds)
+            return stage_change(db, h, ssh_factory(h), **_operation(data))
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, RemoteError) as exc:
@@ -332,22 +363,78 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     @app.post("/api/v1/hosts/{host_id}/changes/firewall")
     def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(write_session)):
-        target = {"zone": data.zone, "port": data.port, "protocol": data.protocol}
-        if data.port_end is not None:
-            target["port_end"] = data.port_end
-        if data.source is None:
-            return stage(host_id, "firewall_port", target, data.allow, data.rollback_seconds)
-        return stage(host_id, "firewall_source_port", {**target, "source": data.source},
-                     data.allow, data.rollback_seconds)
+        return stage(host_id, data)
 
     @app.post("/api/v1/hosts/{host_id}/changes/service")
     def change_service(host_id: int, data: ServiceChange, _user: dict = Depends(write_session)):
-        return stage(host_id, "firewall_service", {"zone": data.zone, "service": data.service},
-                     data.allow, data.rollback_seconds)
+        return stage(host_id, data)
 
     @app.post("/api/v1/hosts/{host_id}/changes/selinux")
     def change_selinux(host_id: int, data: SELinuxChange, _user: dict = Depends(write_session)):
-        return stage(host_id, "selinux_boolean", {"name": data.name}, data.enabled, data.rollback_seconds)
+        return stage(host_id, data)
+
+    def load_group(group_id: int) -> dict:
+        group = db.one("SELECT * FROM host_groups WHERE id=?", (group_id,))
+        if not group:
+            raise HTTPException(404, "Group not found")
+        return group
+
+    def save_group(group_id: int | None, data: GroupData) -> dict:
+        try:
+            ident = db.save_group(group_id, data.name, data.host_ids)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "The group name is taken or a host does not exist") from exc
+        db.audit("group_saved", detail={"id": ident, "name": data.name, "hosts": sorted(set(data.host_ids))})
+        return {"id": ident}
+
+    @app.get("/api/v1/groups")
+    def groups(_user: dict = Depends(session)):
+        return {"items": db.groups()}
+
+    @app.post("/api/v1/groups", status_code=201)
+    def add_group(data: GroupData, _user: dict = Depends(write_session)):
+        return save_group(None, data)
+
+    @app.put("/api/v1/groups/{group_id}")
+    def change_group(group_id: int, data: GroupData, _user: dict = Depends(write_session)):
+        load_group(group_id)
+        return save_group(group_id, data)
+
+    @app.delete("/api/v1/groups/{group_id}")
+    def remove_group(group_id: int, _user: dict = Depends(write_session)):
+        group = load_group(group_id)
+        db.execute("DELETE FROM host_groups WHERE id=?", (group_id,))
+        db.audit("group_removed", detail={"id": group_id, "name": group["name"]})
+        return {"status": "removed"}
+
+    def connect(host_id: int) -> tuple[Host, SSH]:
+        h = load_host(host_id)
+        return h, ssh_factory(h)
+
+    def on_rollout(action, *args, **kwargs) -> dict:
+        try:
+            return action(db, *args, **kwargs)
+        except ChangeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/v1/rollouts")
+    def rollouts(_user: dict = Depends(session)):
+        expire_operations(db)
+        rows = db.rows("SELECT id FROM rollouts ORDER BY id DESC LIMIT 20")
+        return {"items": [rollout.view(db, row["id"]) for row in rows]}
+
+    @app.post("/api/v1/rollouts", status_code=201)
+    def start_rollout(data: RolloutCreate, _user: dict = Depends(write_session)):
+        return on_rollout(rollout.start, connect, group=load_group(data.group_id), canary=data.first_host_id,
+                          **_operation(data.change))
+
+    @app.post("/api/v1/rollouts/{rollout_id}/next")
+    def advance_rollout(rollout_id: int, _user: dict = Depends(write_session)):
+        return on_rollout(rollout.advance, connect, rollout_id)
+
+    @app.post("/api/v1/rollouts/{rollout_id}/cancel")
+    def cancel_rollout(rollout_id: int, _user: dict = Depends(write_session)):
+        return on_rollout(rollout.cancel, rollout_id)
 
     @app.get("/api/v1/operations")
     def operations(_user: dict = Depends(session)):

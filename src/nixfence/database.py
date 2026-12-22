@@ -53,6 +53,36 @@ CREATE TABLE IF NOT EXISTS snapshots (
     reason TEXT NOT NULL,
     state TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS host_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS group_members (
+    group_id INTEGER NOT NULL REFERENCES host_groups(id) ON DELETE CASCADE,
+    host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, host_id)
+);
+CREATE TABLE IF NOT EXISTS rollouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    group_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    desired TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    canary_staged INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS rollout_hosts (
+    rollout_id INTEGER NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
+    host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    operation_id TEXT,
+    detail TEXT NOT NULL DEFAULT '',
+    claimed_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (rollout_id, host_id)
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at INTEGER NOT NULL,
@@ -148,6 +178,24 @@ class Database:
                        "(SELECT id FROM snapshots WHERE host_id=? ORDER BY id DESC LIMIT ?)",
                        (host_id, host_id, KEEP_SNAPSHOTS))
         return ident
+
+    def groups(self) -> list[dict[str, Any]]:
+        groups = self.rows("SELECT id,name FROM host_groups ORDER BY name")
+        members = self.rows("SELECT group_id,host_id FROM group_members ORDER BY host_id")
+        return [{**group, "host_ids": [m["host_id"] for m in members if m["group_id"] == group["id"]]}
+                for group in groups]
+
+    def save_group(self, group_id: int | None, name: str, host_ids: list[int]) -> int:
+        """Raises sqlite3.IntegrityError for a duplicate name or an unknown host."""
+        with self.connect() as db:
+            if group_id is None:
+                group_id = db.execute("INSERT INTO host_groups (name) VALUES (?)", (name,)).lastrowid
+            else:
+                db.execute("UPDATE host_groups SET name=? WHERE id=?", (name, group_id))
+                db.execute("DELETE FROM group_members WHERE group_id=?", (group_id,))
+            db.executemany("INSERT INTO group_members (group_id,host_id) VALUES (?,?)",
+                           [(group_id, host_id) for host_id in sorted(set(host_ids))])
+        return group_id
 
     def remove_host(self, host_id: int, *, force: bool = False) -> None:
         """Forget a host and its operations. The audit trail is kept."""
