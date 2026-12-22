@@ -1,6 +1,6 @@
 # NixFence Community security policy
 
-NixFence `0.2.0-beta.1` performs real privileged Linux operations but **has not been independently audited or production-tested**. Keep it restricted to local evaluation and disposable hosts.
+The NixFence beta performs real privileged Linux operations but **has not been independently audited or production-tested**. Keep it restricted to local evaluation and disposable hosts.
 
 - Do not expose the management API to the public internet; default Docker binding is loopback-only.
 - Require verified SSH host keys; never use `StrictHostKeyChecking=no`.

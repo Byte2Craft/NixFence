@@ -9,6 +9,8 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Enrollment fails unless the host can be inspected (only Rocky/Alma/RHEL 9 with active firewalld).
 - Real firewalld zone and port inspection.
 - Real add/remove of ports, firewalld services and source-restricted ports in the runtime ruleset; confirmation commits the same rule to the permanent configuration.
+- Port ranges, with changes refused when firewalld could not undo them exactly.
+- Changing the administrator password from the panel.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
 - Recovery of unconfirmed changes at boot.
@@ -21,7 +23,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 ## Not yet provided
 
 - An independent security review of the host helper.
-- Other firewall rich rules, port ranges, zone reconfiguration, nftables adapters, bulk deployments or host groups.
+- Other firewall rich rules, zone reconfiguration, nftables adapters, bulk deployments or host groups.
 - Multi-user RBAC/SSO, approvals, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
 - Tests on RHEL 9 itself. Automated VM tests cover Rocky 9 and AlmaLinux 9.

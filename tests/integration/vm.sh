@@ -85,6 +85,7 @@ docker exec -i "$app" sh -c 'cat > /data/check.py' < tests/integration/check.py
 
 check changes
 check rules
+check ranges
 check selinux
 echo "== power loss halfway through confirming a port"
 check stage 9443 600

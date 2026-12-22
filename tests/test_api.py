@@ -223,3 +223,75 @@ def test_source_refusals(enrolled):
     ssh = {**body, "port": 2222, "source": "10.0.0.0/8", "allow": False}
     assert client.post(path, headers=headers, json=ssh).status_code == 409
     assert not fake.timers
+
+
+def test_port_range_rolls_back_exactly(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/firewall"
+    body = {"zone": "public", "port": 8000, "port_end": 8010, "allow": True}
+    fake.ports = {False: {"8005/tcp", "8000-8010/udp"}, True: {"8005/tcp"}}
+    out = client.post(path, headers=headers, json=body)
+    assert out.status_code == 409 and "8005/tcp" in out.json()["detail"]
+    fake.ports[False].discard("8005/tcp")
+    assert client.post(path, headers=headers, json=body).status_code == 409  # still in the permanent rules
+    fake.ports[True].clear()
+    out = client.post(path, headers=headers, json=body)
+    assert out.status_code == 200, out.text
+    assert fake.ports[False] == {"8000-8010/tcp", "8000-8010/udp"}
+    assert fake.fire_timer(out.json()["id"]) == 0
+    assert fake.ports == {False: {"8000-8010/udp"}, True: set()}
+
+
+def test_part_of_a_range_is_not_removed(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/firewall"
+    fake.ports = {False: {"8000-8010/tcp"}, True: {"8000-8010/tcp"}}
+    out = client.post(path, headers=headers, json={"zone": "public", "port": 8005, "allow": False})
+    assert out.status_code == 409 and "8000-8010/tcp as a whole" in out.json()["detail"]
+    assert fake.ports[False] == {"8000-8010/tcp"} and not fake.timers
+    body = {"zone": "public", "port": 8000, "port_end": 8010, "allow": False}
+    assert client.post(path, headers=headers, json=body).status_code == 200
+
+
+def test_port_range_limits(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/firewall"
+    body = {"zone": "public", "port": 8010, "port_end": 8000, "allow": True}
+    assert client.post(path, headers=headers, json=body).status_code == 422
+    for first, last in ((20, 30), (2000, 3000)):  # the enrolled SSH port, and the one sshd reports
+        out = client.post(path, headers=headers, json={"zone": "public", "port": first, "port_end": last,
+                                                       "allow": False})
+        assert out.status_code == 409 and "SSH" in out.json()["detail"]
+    assert not fake.timers
+
+
+OLD, NEW = "not-a-default-password-value-123456", "a much better passphrase"
+
+
+def sign_in(client, password):
+    return client.post("/api/auth/login", json={"username": "admin", "password": password}).status_code
+
+
+def test_change_password(environment, authenticated):
+    client, db, _fake, headers = authenticated
+    settings = environment[3]
+    path = "/api/auth/password"
+    db.execute("INSERT INTO sessions VALUES ('other','x',9999999999)")
+    assert client.post(path, json={"current": OLD, "new": NEW}).status_code == 403  # no CSRF token
+    assert client.post(path, headers=headers, json={"current": OLD, "new": "short"}).status_code == 422
+    assert client.post(path, headers=headers, json={"current": "wrong", "new": NEW}).status_code == 403
+    assert client.post(path, headers=headers, json={"current": OLD, "new": NEW}).status_code == 200
+    assert client.get("/api/v1/hosts").status_code == 200  # this session stays
+    assert not db.one("SELECT 1 FROM sessions WHERE token_hash='other'")
+    assert NEW not in str(db.rows("SELECT * FROM settings")) + str(db.rows("SELECT * FROM audit"))
+    assert (sign_in(client, OLD), sign_in(client, NEW)) == (401, 200)
+    # Writing a new bootstrap password is the recovery path.
+    settings.admin_password_file.write_text("recovered-bootstrap-password", encoding="utf-8")
+    assert (sign_in(client, NEW), sign_in(client, "recovered-bootstrap-password")) == (401, 200)
+
+
+def test_password_change_is_throttled(authenticated):
+    client, _db, _fake, headers = authenticated
+    codes = [client.post("/api/auth/password", headers=headers, json={"current": "wrong", "new": NEW}).status_code
+             for _ in range(6)]
+    assert codes == [403] * 5 + [429]

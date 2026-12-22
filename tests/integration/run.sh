@@ -52,6 +52,7 @@ docker exec -i "$id-app" sh -c 'cat > /data/check.py' < tests/integration/check.
 
 check changes
 check rules
+check ranges
 echo "== rollback while the controller is gone and firewalld is down"
 check stage 9443 15
 docker pause "$id-app" >/dev/null

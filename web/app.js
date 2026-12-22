@@ -91,7 +91,8 @@ async function reload() {
 }
 function ruleName(target) {
   if (target.service) return `service ${target.service}`;
-  return `${target.port}/${target.protocol}${target.source ? ` from ${target.source}` : ''}`;
+  const ports = target.port_end ? `${target.port}-${target.port_end}` : target.port;
+  return `${ports}/${target.protocol}${target.source ? ` from ${target.source}` : ''}`;
 }
 function describe(op) {
   const target = JSON.parse(op.target);
@@ -146,14 +147,18 @@ function clearZone(message) {
   $('port-rows').replaceChildren(emptyRow(message, 4));
 }
 // Turn a firewalld entry into the change that removes it; null when the panel cannot manage it.
-const SOURCE_RULE = /^rule family="ipv[46]" source address="([^"]+)" port port="(\d+)" protocol="(tcp|udp)" accept$/;
+const SOURCE_RULE = /^rule family="ipv[46]" source address="([^"]+)" port port="([\d-]+)" protocol="(tcp|udp)" accept$/;
+function parsePorts(value) {
+  const [first, last] = value.split('-').map(Number);
+  return last ? {port: first, port_end: last} : {port: first};
+}
 function portTarget(entry) {
-  const found = /^(\d+)\/(tcp|udp)$/.exec(entry);
-  return found && {port: Number(found[1]), protocol: found[2]};
+  const found = /^([\d-]+)\/(tcp|udp)$/.exec(entry);
+  return found && {...parsePorts(found[1]), protocol: found[2]};
 }
 function sourceTarget(entry) {
   const found = SOURCE_RULE.exec(entry);
-  return found && {port: Number(found[2]), protocol: found[3], source: found[1]};
+  return found && {...parsePorts(found[2]), protocol: found[3], source: found[1]};
 }
 async function loadZone(id) {
   const zone = $('fw-zone').value;
@@ -226,6 +231,16 @@ $('logout').addEventListener('click', async () => {
   try { await api('/api/auth/logout', 'POST'); } catch (_) { /* Always hide credentials locally. */ }
   showLogin();
 });
+$('show-password').addEventListener('click', () => { $('password-form').hidden = !$('password-form').hidden; });
+$('password-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if ($('new-pass').value !== $('repeat-pass').value) { flash('The new passwords do not match.', true); return; }
+  try {
+    await api('/api/auth/password', 'POST', {current: $('current-pass').value, new: $('new-pass').value});
+    $('password-form').reset(); $('password-form').hidden = true;
+    flash('Password changed. Other sessions were signed out.');
+  } catch (error) { flash(error.message, true); }
+});
 $('refresh').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('load-hosts').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('host-form').addEventListener('submit', async (event) => {
@@ -245,7 +260,7 @@ $('inspect-host').addEventListener('click', () => {
 $('firewall-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const source = $('fw-source').value.trim();
-  stageFirewall({zone: $('fw-zone').value, port: Number($('fw-port').value), protocol: $('fw-protocol').value,
+  stageFirewall({zone: $('fw-zone').value, ...parsePorts($('fw-port').value.replace(/\s/g, '')), protocol: $('fw-protocol').value,
                  ...(source ? {source} : {}), allow: true});
 });
 $('service-form').addEventListener('submit', (event) => {

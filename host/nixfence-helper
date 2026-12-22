@@ -75,9 +75,19 @@ def on_off(value):
 
 
 def port_spec(port, protocol):
-    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535 or protocol not in ("tcp", "udp"):
+    """One port or a range such as 8000-8010."""
+    first, dash, last = port.partition("-")
+    numbers = [first, last] if dash else [first]
+    if protocol not in ("tcp", "udp") or not all(re.fullmatch(r"[1-9][0-9]{0,4}", n) for n in numbers) \
+            or int(numbers[-1]) > 65535 or (dash and int(first) >= int(last)):
         raise Refused("Invalid port or protocol")
     return "%s/%s" % (port, protocol)
+
+
+def port_numbers(spec):
+    ports, _, protocol = spec.partition("/")
+    first, _, last = ports.partition("-")
+    return int(first), int(last or first), protocol
 
 
 def source_rule(source, spec):
@@ -174,11 +184,30 @@ def opens_ssh(target):
     else:
         specs = [target.get("port", target["spec"])]
     for spec in specs:
-        ports, _, protocol = spec.partition("/")
-        first, _, last = ports.partition("-")
-        if protocol == "tcp" and any(int(first) <= int(port) <= int(last or first) for port in ssh_ports()):
+        first, last, protocol = port_numbers(spec)
+        if protocol == "tcp" and any(first <= int(port) <= last for port in ssh_ports()):
             return True
     return False
+
+
+def refuse_inexact_port(target, desired, before):
+    """Refuse port changes that a rollback could not undo exactly.
+
+    firewalld swallows smaller entries when a range is added over them, and splits
+    a range when a part of it is removed. Neither is undone by the opposite command.
+    """
+    first, last, protocol = port_numbers(target["spec"])
+    for permanent, is_open in zip((False, True), before):
+        entries = firewall("--zone=" + target["zone"], "--list-ports", permanent=permanent).split()
+        if is_open and (desired or target["spec"] in entries):
+            continue
+        for entry in entries:
+            low, high, other = port_numbers(entry)
+            if other == protocol and low <= last and first <= high:
+                raise Refused("%s overlaps %s, which is already open; remove %s first"
+                              % (target["spec"], entry, entry) if desired else
+                              "%s is only a part of the open ports %s; remove %s as a whole"
+                              % (target["spec"], entry, entry))
 
 
 def current(target):
@@ -334,6 +363,8 @@ def stage(op_id, seconds, target, desired):
         before = current(target)
         if before == [desired, desired]:
             raise Refused("Host already has the requested state")
+        if target["kind"] == "firewall_port":
+            refuse_inexact_port(target, desired, before)
         op = {"id": op_id, "target": target, "desired": desired, "before": before,
               "state": "pending", "deadline": time.time() + seconds}
         save(op)
