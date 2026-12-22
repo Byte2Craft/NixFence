@@ -10,7 +10,7 @@ import json
 import time
 from uuid import uuid4
 
-from .database import Database
+from .database import UNRESOLVED, Database
 from .ssh import Host, RemoteError, SSH
 
 HELPER = "/usr/local/libexec/nixfence-helper"
@@ -18,7 +18,6 @@ PROTOCOL = 2
 _SUPPORTED = {"rocky", "almalinux", "rhel"}
 _UNKNOWN_BEFORE = -1  # the host has not yet reported the state it recorded before the change
 _STAGING_GRACE = 240  # seconds a stage request may still be running
-_UNRESOLVED = ("pending", "needs_review", "reverting", "confirming", "staging")
 
 
 class ChangeError(ValueError):
@@ -143,7 +142,7 @@ def confirm_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
 
 
 def revert_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
-    op = _load(db, host, op_id, _UNRESOLVED, "Operation cannot be reverted in its present state")
+    op = _load(db, host, op_id, UNRESOLVED, "Operation cannot be reverted in its present state")
     _set(db, op_id, "reverting")
     try:
         call(ssh, "revert", op_id)
@@ -159,7 +158,7 @@ def revert_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
 
 def verify_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
     """Ask the host what happened to an operation, without changing the host."""
-    op = _load(db, host, op_id, _UNRESOLVED, "Operation is already resolved")
+    op = _load(db, host, op_id, UNRESOLVED, "Operation is already resolved")
     return _resolve(db, host, ssh, op)
 
 

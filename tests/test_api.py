@@ -149,3 +149,27 @@ def test_policy_analysis_requires_session_and_csrf(authenticated):
     assert client.post("/api/v1/policies/analyze", json=body).status_code == 403
     out = client.post("/api/v1/policies/analyze", json=body, headers=headers)
     assert out.status_code == 200 and out.json()["analysis_only"] is True
+
+
+def test_remove_host_keeps_audit_and_refuses_open_change(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}"
+    assert client.delete(path).status_code == 403
+    client.post(f"{path}/changes/firewall", headers=headers,
+                json={"zone": "public", "port": 8443, "protocol": "tcp", "allow": True})
+    assert client.delete(path, headers=headers).status_code == 409
+    assert client.delete(f"{path}?force=true", headers=headers).status_code == 200
+    assert fake.timers, "the host's own timer must keep running"
+    assert client.get("/api/v1/hosts").json()["items"] == []
+    assert client.get("/api/v1/operations").json()["items"] == []
+    actions = [event["action"] for event in client.get("/api/v1/audit").json()["items"]]
+    assert "host_removed" in actions and "host_enrolled" in actions
+    assert client.delete(path, headers=headers).status_code == 404
+
+
+def test_zone_listing(enrolled):
+    client, _db, fake, _headers, host_id = enrolled
+    fake.ports = {False: {"8443/tcp"}, True: set()}
+    out = client.get(f"/api/v1/hosts/{host_id}/firewall?zone=public").json()
+    assert out == {"zone": "public", "runtime_ports": "8443/tcp", "permanent_ports": "", "runtime_services": "ssh"}
+    assert client.get(f"/api/v1/hosts/{host_id}/firewall?zone=nope").status_code == 502

@@ -47,11 +47,14 @@
     </section>
     <section class="two-up" id="firewall"><div class="panel"><p class="eyebrow">02 / FIREWALL</p><h2>Live firewalld</h2><p class="muted">One port at a time. Staging updates runtime rules; confirmation also saves the persistent rule. Rollback restores original states.</p>
         <label>Selected host <select class="host-select" id="firewall-host"><option value="">Select a host</option></select></label>
-        <button type="button" class="secondary" id="inspect-host">Inspect actual host state</button>
-        <pre id="host-inspection" class="output">No host inspected.</pre>
-        <form id="firewall-form" class="fields"><div class="form-row"><label>Zone <input id="fw-zone" value="public" required></label><label>Port <input id="fw-port" type="number" min="1" max="65535" value="8443" required></label></div>
-          <div class="form-row"><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label><label>Action <select id="fw-allow"><option value="true">Allow port</option><option value="false">Remove port allow</option></select></label></div>
-          <label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label>
+        <div class="form-row"><label>Zone <select id="fw-zone"><option>public</option></select></label></div>
+        <button type="button" class="secondary" id="inspect-host">Load firewall state</button>
+        <p id="host-summary" class="muted">No host loaded.</p>
+        <div class="host-table"><table><thead><tr><th>Open port</th><th>Now</th><th>After reboot</th><th>Actions</th></tr></thead><tbody id="port-rows"><tr><td colspan="4" class="muted">Load a host to see its open ports.</td></tr></tbody></table></div>
+        <p id="service-list" class="muted"></p>
+        <form id="firewall-form" class="fields"><div class="form-row"><label>Port <input id="fw-port" type="number" min="1" max="65535" value="8443" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>
+          <div class="form-row"><label>Action <select id="fw-allow"><option value="true">Allow port</option><option value="false">Remove port allow</option></select></label>
+          <label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label></div>
           <button class="primary" type="submit">Stage firewall change</button></form>
       </div>
       <div class="panel" id="selinux"><p class="eyebrow">03 / SELINUX</p><h2>SELinux booleans</h2><p class="muted">Read real booleans and toggle one with an independent rollback timer. Staging changes the runtime value; confirmation also saves it across reboots, which can take up to a minute.</p>
@@ -63,7 +66,7 @@
           <button class="primary" type="submit">Stage SELinux change</button></form>
       </div>
     </section>
-    <section class="panel" id="activity"><div class="section-top"><div><p class="eyebrow">04 / SAFETY CONTROLS</p><h2>Change transactions</h2><p class="muted">Confirm a change before its timer expires, or revert it. Expired operations need live verification; they are never assumed rolled back.</p></div></div>
+    <section class="panel" id="activity"><div class="section-top"><div><p class="eyebrow">04 / SAFETY CONTROLS</p><h2>Change transactions</h2><p class="muted">Confirm a change before its timer expires, or revert it. After the deadline NixFence asks the host for the real outcome; a rollback is never assumed.</p></div></div>
       <div class="host-table"><table><thead><tr><th>Operation</th><th>Host</th><th>State</th><th>Deadline</th><th>Actions</th></tr></thead><tbody id="operation-rows"><tr><td colspan="5" class="muted">No operations yet.</td></tr></tbody></table></div>
       <h3>Audit trail</h3><div class="host-table"><table><thead><tr><th>Time</th><th>Event</th><th>Host ID</th><th>Metadata</th></tr></thead><tbody id="audit-rows"><tr><td colspan="4" class="muted">No activity yet.</td></tr></tbody></table></div>
     </section>

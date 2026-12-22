@@ -192,6 +192,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         db.audit("host_enrolled", host_id=ident, detail={"address": h.address, "os": info["os"]})
         return {"id": ident, "inspection": info}
 
+    @app.delete("/api/v1/hosts/{host_id}")
+    def remove_host(host_id: int, force: bool = False, _user: dict = Depends(write_session)):
+        h = load_host(host_id)
+        try:
+            db.remove_host(host_id, force=force)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        db.audit("host_removed", host_id=host_id, detail={"name": h.name, "address": h.address, "force": force})
+        return {"status": "removed"}
+
     @app.get("/api/v1/hosts/{host_id}/inspect")
     def inspect_host(host_id: int, _user: dict = Depends(session)):
         h = load_host(host_id)
