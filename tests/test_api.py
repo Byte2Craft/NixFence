@@ -171,5 +171,55 @@ def test_zone_listing(enrolled):
     client, _db, fake, _headers, host_id = enrolled
     fake.ports = {False: {"8443/tcp"}, True: set()}
     out = client.get(f"/api/v1/hosts/{host_id}/firewall?zone=public").json()
-    assert out == {"zone": "public", "runtime_ports": "8443/tcp", "permanent_ports": "", "runtime_services": "ssh"}
+    assert out == {"zone": "public", "ports": {"runtime": ["8443/tcp"], "permanent": []},
+                   "services": {"runtime": ["ssh"], "permanent": ["ssh"]},
+                   "rich_rules": {"runtime": [], "permanent": []}}
     assert client.get(f"/api/v1/hosts/{host_id}/firewall?zone=nope").status_code == 502
+
+
+def test_service_stage_confirm_and_remove(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/service"
+    body = {"zone": "public", "service": "https", "allow": True}
+    out = client.post(path, headers=headers, json=body)
+    assert out.status_code == 200, out.text
+    assert fake.rules["service"] == {False: {"ssh", "https"}, True: {"ssh"}}
+    assert client.post(f"/api/v1/operations/{out.json()['id']}/confirm", headers=headers).status_code == 200
+    assert "https" in fake.rules["service"][True]
+    out = client.post(path, headers=headers, json={**body, "allow": False})
+    assert client.post(f"/api/v1/operations/{out.json()['id']}/revert", headers=headers).status_code == 200
+    assert "https" in fake.rules["service"][False]
+
+
+@pytest.mark.parametrize("service,allow", [("ssh", False), ("nope", True), ("--reload", True), ("a b", True)])
+def test_service_refusals(enrolled, service, allow):
+    client, _db, fake, headers, host_id = enrolled
+    out = client.post(f"/api/v1/hosts/{host_id}/changes/service", headers=headers,
+                      json={"zone": "public", "service": service, "allow": allow})
+    assert out.status_code == 409
+    assert not fake.timers and fake.rules["service"][False] == {"ssh"}
+
+
+def test_port_opened_only_to_a_network(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/firewall"
+    body = {"zone": "public", "port": 5432, "source": "10.1.2.3/8", "allow": True}
+    out = client.post(path, headers=headers, json=body)
+    assert out.status_code == 200, out.text
+    assert out.json()["target"]["source"] == "10.0.0.0/8"
+    rule = 'rule family="ipv4" source address="10.0.0.0/8" port port="5432" protocol="tcp" accept'
+    assert fake.rules["rich-rule"] == {False: {rule}, True: set()}
+    assert fake.ports == {False: set(), True: set()}
+    assert fake.fire_timer(out.json()["id"]) == 0
+    assert fake.rules["rich-rule"] == {False: set(), True: set()}
+
+
+def test_source_refusals(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    path = f"/api/v1/hosts/{host_id}/changes/firewall"
+    body = {"zone": "public", "port": 5432, "allow": True}
+    assert client.post(path, headers=headers, json={**body, "source": '10.0.0.0/8" accept'}).status_code == 422
+    assert client.post(path, headers=headers, json={**body, "source": "0.0.0.0/0"}).status_code == 409
+    ssh = {**body, "port": 2222, "source": "10.0.0.0/8", "allow": False}
+    assert client.post(path, headers=headers, json=ssh).status_code == 409
+    assert not fake.timers

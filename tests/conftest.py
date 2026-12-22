@@ -40,7 +40,8 @@ class FakeHost:
         self.helper.COMMANDS["inspect"] = (self.inspect, 0)
         self.calls = []          # commands the helper ran on the host
         self.requests = []       # what arrived over SSH
-        self.ports = {False: set(), True: set()}  # keyed by permanent
+        self.rules = {name: {False: set(), True: set()} for name in ("port", "service", "rich-rule")}  # by permanent
+        self.rules["service"] = {False: {"ssh"}, True: {"ssh"}}
         self.booleans = {"httpd_can_network_connect": False, "nis_enabled": True}
         self.stored = dict(self.booleans)
         self.timers = set()
@@ -48,6 +49,14 @@ class FakeHost:
         self.drop_reply = False
         self.firewalld = "running"
         self.os = {"id": "rocky", "version": "9.5", "name": "Rocky Linux 9.5"}
+
+    @property
+    def ports(self):
+        return self.rules["port"]
+
+    @ports.setter
+    def ports(self, value):
+        self.rules["port"] = value
 
     # SSH side
     def sudo(self, *args, expect=(0,), timeout=25):
@@ -64,29 +73,29 @@ class FakeHost:
     # Host side
     def inspect(self):
         return {"os": self.os, "firewalld": self.firewalld, "selinux": "Enforcing", "default_zone": "public",
-                "zones": ["public", "home"], "active_zones": "public", "zone_details": "", "helper_version": "test"}
+                "zones": ["public", "home"], "services": ["https", "ssh"], "active_zones": "public", "zone_details": "", "helper_version": "test"}
 
     def command(self, *args, ok=(0,), timeout=20):
         self.calls.append(args)
         if self.fail(args):
             raise self.helper.Failed(f"{args[0]} failed")
         if args[0] == "firewall-cmd":
-            ports = self.ports["--permanent" in args]
             action, _, value = args[-1].partition("=")
             if action == "--get-zones":
                 return 0, "public home"
-            if action == "--query-port":
-                return (0, "yes") if value in ports else (1, "no")
-            if action == "--add-port":
-                ports.add(value)
-                return 0, "success"
-            if action == "--remove-port":
-                ports.discard(value)
-                return 0, "success"
-            if action == "--list-ports":
-                return 0, " ".join(sorted(ports))
-            if action == "--list-services":
-                return 0, "ssh"
+            if action == "--get-services":
+                return 0, "https ssh"
+            if action == "--info-service":
+                return 0, f"{value}\n  ports: {'22/tcp' if value == 'ssh' else '443/tcp'}\n  protocols: "
+            verb, _, name = action[2:].partition("-")
+            if verb == "list":
+                rules = self.rules[name[:-1]]["--permanent" in args]
+                return 0, ("\n" if name == "rich-rules" else " ").join(sorted(rules))
+            rules = self.rules[name]["--permanent" in args]
+            if verb == "query":
+                return (0, "yes") if value in rules else (1, "no")
+            getattr(rules, {"add": "add", "remove": "discard"}[verb])(value)
+            return 0, "success"
         if args == ("getsebool", "-a"):
             return 0, "\n".join(f"{k} --> {'on' if v else 'off'}" for k, v in self.booleans.items())
         if args[0] == "setsebool":

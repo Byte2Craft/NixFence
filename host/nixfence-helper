@@ -9,6 +9,7 @@ Exit codes: 0 done, 2 refused (nothing to do or not allowed), 1 failed.
 Runs on the Python 3.9 shipped with Rocky/Alma/RHEL 9; standard library only.
 """
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -16,14 +17,15 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.1"
-PROTOCOL = 2
+VERSION = "1.2"
+PROTOCOL = 3
 SELF = "/usr/local/libexec/nixfence-helper"
 STATE_DIR = "/var/lib/nixfence"
 KEEP_SECONDS = 30 * 86400
 
 OP_ID = re.compile(r"[0-9a-f]{32}")
 ZONE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}")
+SERVICE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,62}")
 BOOLEAN = re.compile(r"[a-z][a-z0-9_]{0,127}")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
@@ -78,6 +80,19 @@ def port_spec(port, protocol):
     return "%s/%s" % (port, protocol)
 
 
+def source_rule(source, spec):
+    """The rich rule that opens one port to one network."""
+    try:
+        network = ipaddress.ip_network(source, strict=False)
+    except ValueError:
+        raise Refused("Invalid source network")
+    if network.prefixlen == 0:
+        raise Refused("Source covers every address; open the port without a source instead")
+    port, protocol = spec.split("/")
+    return ('rule family="ipv%d" source address="%s" port port="%s" protocol="%s" accept'
+            % (network.version, network, port, protocol))
+
+
 def rollback_seconds(value):
     if not re.fullmatch(r"[0-9]{1,4}", value) or not 10 <= int(value) <= 900:
         raise Refused("Rollback timeout must be between 10 and 900 seconds")
@@ -85,6 +100,10 @@ def rollback_seconds(value):
 
 
 # --- host state ------------------------------------------------------------
+
+# firewall-cmd option for each kind of zone rule, as in --query-port and --add-port
+RULE_OPTIONS = {"firewall_port": "port", "firewall_service": "service", "firewall_source_port": "rich-rule"}
+
 
 def zones():
     return run("firewall-cmd", "--get-zones")[1].split()
@@ -96,17 +115,21 @@ def known_zone(zone):
     return zone
 
 
-def port_state(zone, spec, permanent):
-    args = ["firewall-cmd"] + (["--permanent"] if permanent else [])
-    _, out = run(*args, "--zone=" + zone, "--query-port=" + spec, ok=(0, 1))
+def firewall(*args, permanent=False, ok=(0,)):
+    return run("firewall-cmd", *(["--permanent"] if permanent else []), *args, ok=ok)[1]
+
+
+def rule_state(target, permanent):
+    option = "--query-%s=%s" % (RULE_OPTIONS[target["kind"]], target["spec"])
+    out = firewall("--zone=" + target["zone"], option, permanent=permanent, ok=(0, 1))
     if out not in ("yes", "no"):
-        raise Failed("firewalld port query was not understood")
+        raise Failed("firewalld query was not understood")
     return out == "yes"
 
 
-def set_port(zone, spec, enabled, permanent):
-    args = ["firewall-cmd"] + (["--permanent"] if permanent else [])
-    run(*args, "--zone=" + zone, "--%s-port=%s" % ("add" if enabled else "remove", spec))
+def set_rule(target, enabled, permanent):
+    option = "--%s-%s=%s" % ("add" if enabled else "remove", RULE_OPTIONS[target["kind"]], target["spec"])
+    firewall("--zone=" + target["zone"], option, permanent=permanent)
 
 
 def booleans():
@@ -143,24 +166,38 @@ def ssh_ports():
     return set(re.findall(r"(?m)^port ([0-9]+)$", out)) or {"22"}
 
 
+def opens_ssh(target):
+    """Whether removing this rule could cut off SSH."""
+    if target["kind"] == "firewall_service":
+        found = re.search(r"(?m)^\s*ports:(.*)$", firewall("--info-service=" + target["spec"]))
+        specs = found.group(1).split() if found else []
+    else:
+        specs = [target.get("port", target["spec"])]
+    for spec in specs:
+        ports, _, protocol = spec.partition("/")
+        first, _, last = ports.partition("-")
+        if protocol == "tcp" and any(int(first) <= int(port) <= int(last or first) for port in ssh_ports()):
+            return True
+    return False
+
+
 def current(target):
     """Return [runtime, permanent]."""
-    if target["kind"] == "firewall_port":
-        return [port_state(target["zone"], target["spec"], False),
-                port_state(target["zone"], target["spec"], True)]
+    if target["kind"] in RULE_OPTIONS:
+        return [rule_state(target, False), rule_state(target, True)]
     return [boolean_state(target["name"]), stored_boolean(target["name"])]
 
 
 def set_runtime(target, enabled):
-    if target["kind"] == "firewall_port":
-        set_port(target["zone"], target["spec"], enabled, False)
+    if target["kind"] in RULE_OPTIONS:
+        set_rule(target, enabled, False)
     else:
         run("setsebool", target["name"], "on" if enabled else "off")
 
 
 def set_permanent(target, enabled):
-    if target["kind"] == "firewall_port":
-        set_port(target["zone"], target["spec"], enabled, True)
+    if target["kind"] in RULE_OPTIONS:
+        set_rule(target, enabled, True)
     else:
         # Rebuilds the policy store, which can take a while, and sets the runtime value too.
         run("setsebool", "-P", target["name"], "on" if enabled else "off", timeout=120)
@@ -257,7 +294,7 @@ def cmd_inspect():
         info["selinux"] = "Unknown"
     if info["firewalld"] == "running":
         default = run("firewall-cmd", "--get-default-zone")[1]
-        info.update(default_zone=default, zones=zones(),
+        info.update(default_zone=default, zones=zones(), services=firewall("--get-services").split(),
                     active_zones=run("firewall-cmd", "--get-active-zones")[1],
                     zone_details=run("firewall-cmd", "--zone=" + default, "--list-all")[1])
     return info
@@ -269,10 +306,12 @@ def cmd_booleans():
 
 def cmd_zone(zone):
     known_zone(zone)
-    return {"zone": zone,
-            "runtime_ports": run("firewall-cmd", "--zone=" + zone, "--list-ports")[1],
-            "permanent_ports": run("firewall-cmd", "--permanent", "--zone=" + zone, "--list-ports")[1],
-            "runtime_services": run("firewall-cmd", "--zone=" + zone, "--list-services")[1]}
+    reply = {"zone": zone}
+    for name, split in (("ports", str.split), ("services", str.split), ("rich-rules", str.splitlines)):
+        reply[name.replace("-", "_")] = {
+            "runtime": split(firewall("--zone=" + zone, "--list-" + name)),
+            "permanent": split(firewall("--zone=" + zone, "--list-" + name, permanent=True))}
+    return reply
 
 
 def stage(op_id, seconds, target, desired):
@@ -286,11 +325,12 @@ def stage(op_id, seconds, target, desired):
                 raise Refused("Host has an unresolved operation: " + old["id"])
             if old["deadline"] < time.time() - KEEP_SECONDS:
                 os.unlink(record_path(old["id"]))
-        if target["kind"] == "firewall_port":
+        if target["kind"] in RULE_OPTIONS:
             known_zone(target["zone"])
-            port, protocol = target["spec"].split("/")
-            if not desired and protocol == "tcp" and port in ssh_ports():
-                raise Refused("Removing the SSH management port is blocked")
+            if target["kind"] == "firewall_service" and target["spec"] not in firewall("--get-services").split():
+                raise Refused("Unknown firewalld service")
+            if not desired and opens_ssh(target):
+                raise Refused("Removing access to the SSH management port is blocked")
         before = current(target)
         if before == [desired, desired]:
             raise Refused("Host already has the requested state")
@@ -317,6 +357,19 @@ def stage(op_id, seconds, target, desired):
 
 def cmd_stage_port(op_id, seconds, zone, port, protocol, state):
     target = {"kind": "firewall_port", "zone": match(ZONE, zone, "zone"), "spec": port_spec(port, protocol)}
+    return stage(op_id, seconds, target, on_off(state))
+
+
+def cmd_stage_service(op_id, seconds, zone, service, state):
+    target = {"kind": "firewall_service", "zone": match(ZONE, zone, "zone"),
+              "spec": match(SERVICE, service, "service")}
+    return stage(op_id, seconds, target, on_off(state))
+
+
+def cmd_stage_source_port(op_id, seconds, zone, port, protocol, source, state):
+    spec = port_spec(port, protocol)
+    target = {"kind": "firewall_source_port", "zone": match(ZONE, zone, "zone"),
+              "spec": source_rule(source, spec), "port": spec}
     return stage(op_id, seconds, target, on_off(state))
 
 
@@ -393,7 +446,8 @@ def cmd_status(op_id):
 
 COMMANDS = {
     "inspect": (cmd_inspect, 0), "booleans": (cmd_booleans, 0), "zone": (cmd_zone, 1),
-    "stage-port": (cmd_stage_port, 6), "stage-boolean": (cmd_stage_boolean, 4),
+    "stage-port": (cmd_stage_port, 6), "stage-service": (cmd_stage_service, 5),
+    "stage-source-port": (cmd_stage_source_port, 7), "stage-boolean": (cmd_stage_boolean, 4),
     "confirm": (cmd_confirm, 1), "revert": (cmd_revert, 1),
     "rollback": (cmd_rollback, 1), "recover": (cmd_recover, 0), "status": (cmd_status, 1),
 }

@@ -51,6 +51,7 @@ on_host bash /root/nixfence/install.sh /root/nixfence/key.pub >/dev/null  # repe
 docker exec -i "$id-app" sh -c 'cat > /data/check.py' < tests/integration/check.py
 
 check changes
+check rules
 echo "== rollback while the controller is gone and firewalld is down"
 check stage 9443 15
 docker pause "$id-app" >/dev/null
