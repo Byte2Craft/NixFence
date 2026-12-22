@@ -31,4 +31,8 @@ No `firewall-cmd --reload` is used; this avoids resetting unrelated transient fi
 
 ## SELinux booleans
 
-Real `getsebool` reads, runtime-only `setsebool` updates. Confirmation cancels the rollback timer but does not call `setsebool -P`. Persistent SELinux changes and restoration of policy-specific overrides require additional test coverage.
+Booleans follow the same staged operation. Staging uses `setsebool`; confirmation uses `setsebool -P`, which rebuilds the policy store and can take up to a minute. The stored value is read with `semanage boolean -l`. A rollback restores the runtime and stored values separately; it may leave an explicit local setting equal to the policy default.
+
+## Reboots
+
+Transient timers do not survive a reboot. `nixfence-recover.service` runs `nixfence-helper recover` at boot and undoes every change that was never confirmed.

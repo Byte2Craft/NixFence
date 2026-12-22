@@ -13,7 +13,7 @@
 </div>
 
 > [!WARNING]
-> **REAL REMOTE OPERATIONS — NOT YET PRODUCTION-VALIDATED.** Unlike the v0.1 synthetic demo, this beta uses verified SSH to inspect and modify real Linux hosts. It has *not* passed independent security review or VM failure-injection tests. Do not deploy to production or expose the management UI to the internet. Test rollback through an independent console on disposable VMs first.
+> **REAL REMOTE OPERATIONS — NOT YET PRODUCTION-VALIDATED.** Unlike the v0.1 synthetic demo, this beta uses verified SSH to inspect and modify real Linux hosts. It has *not* passed an independent security review or tests on RHEL 9 itself. Do not deploy to production or expose the management UI to the internet. Test rollback through an independent console on disposable VMs first.
 
 ## What works today
 
@@ -22,7 +22,7 @@
 - **Constrained root access:** The SSH user may run one root-owned helper through sudo. It accepts a fixed set of validated operations, never commands, paths or scripts.
 - **Live read-only discovery:** Linux version, SELinux enforcement mode, active/default firewalld zones and real port/service state.
 - **Real firewall changes:** Add/remove one firewalld port allowance in the runtime ruleset; confirm to persist that same port, or revert.
-- **Real SELinux boolean changes:** Read booleans, stage a runtime toggle and confirm or revert; confirmed SELinux values are **runtime-only**.
+- **Real SELinux boolean changes:** Read booleans and stage a runtime toggle; confirming also stores it across reboots, or revert.
 - **Independent host rollback timer:** The host records the original state and starts a systemd timer before a change is applied. A rollback that fails is retried. After a lost connection, "Check host" reads the real outcome from the host.
 - **Authentication and history:** Single-admin login, server-side sessions, HTTP-only cookies, CSRF, login throttling, SQLite audit records.
 - **Offline policy analyzer:** JSON policy validation remains separate from live deployment; analyzer results never trigger SSH commands.
@@ -92,9 +92,9 @@ Do **not** publish a build which Docker Scout reports as vulnerable.
 
 - The service listens on Docker host `127.0.0.1:8080` by default. For remote operator access use `ssh -L 8080:127.0.0.1:8080 admin@docker-host`.
 - The SSH runner rejects unknown or changed host keys. Every target has to be explicitly enrolled and pass real inspections. Only OpenSSH key authentication is used.
-- Any staged change requires the remote systemd timer to become active. Firewalld changes are initially **runtime-only**, then made permanent explicitly on confirmation; no blanket `firewall-cmd --reload` is performed.
+- Any staged change requires the remote systemd timer to become active. Changes are initially **runtime-only**, then made permanent explicitly on confirmation; no blanket `firewall-cmd --reload` is performed.
 - **Remaining risk:** sudo is limited to the host helper, but whoever controls NixFence or its SSH key can still open any firewalld port and toggle any SELinux boolean. An independent security review is required before production use.
-- Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, arbitrary firewall syntax, nftables adapter, persistent SELinux toggles or HA yet.
+- Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, arbitrary firewall syntax, nftables adapter or HA yet.
 - An unreachable host, malfunctioning systemd timer or crash can defeat rollback. Expired changes are labeled `needs_review`, never automatically declared safe.
 
 See the [full status](docs/STATUS.md), [architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
@@ -111,7 +111,7 @@ compose.build.yaml  Local image build override
 Dockerfile       Unprivileged container with OpenSSH client
 .github/workflows/ CI and opt-in tag-triggered Docker Hub publishing
 docs/            Installation, host preparation, safety and roadmap
-tests/           Unit and API tests against a simulated host, plus Docker integration tests
+tests/           Unit and API tests against a simulated host, plus container and VM integration tests
 ```
 
 ## Community license and contributions
