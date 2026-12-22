@@ -8,7 +8,7 @@
 
 [Product page](https://byte2craft.com/nixfence/) · [Quickstart](docs/QUICKSTART.md) · [Host preparation](docs/HOST_PREPARATION.md) · [Security limitations](docs/STATUS.md) · [Docker Hub publishing](docs/DOCKERHUB.md)
 
-**v0.2.0-beta.2 / Community Early Access** · **Apache-2.0** · **Self-hosted**
+**v0.2.0-beta.3 / Community Early Access** · **Apache-2.0** · **Self-hosted**
 
 </div>
 
@@ -51,7 +51,7 @@ Protect the generated admin password and private SSH key; do not commit `secrets
 3. Pull the verified image and launch the supplied Docker Compose configuration:
 
 ```bash
-docker pull byte2craft/nixfence-community:0.2.0-beta.2
+docker pull byte2craft/nixfence-community:0.2.0-beta.3
 docker compose up -d --no-build
 ```
 

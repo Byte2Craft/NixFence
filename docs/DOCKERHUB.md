@@ -1,6 +1,6 @@
 # Docker Hub publishing with a strict security gate
 
-**Image candidate:** `byte2craft/nixfence-community:0.2.0-beta.2`
+**Image candidate:** `byte2craft/nixfence-community:0.2.0-beta.3`
 
 The GitHub Actions release workflow builds the image, runs tests, scans the **same**
 local image, and pushes it **only if Docker Scout reports zero known CVEs**.
@@ -31,8 +31,8 @@ identify available upgrades. **Do not hide or suppress findings to pass CI.**
 After publishing source changes to GitHub and passing CI / VM tests:
 
 ```bash
-git tag -a v0.2.0-beta.2 -m "NixFence Community beta container hardening"
-git push origin v0.2.0-beta.2
+git tag -a v0.2.0-beta.3 -m "NixFence Community beta container hardening"
+git push origin v0.2.0-beta.3
 ```
 
 The tag triggers `.github/workflows/dockerhub.yml`. The job:
@@ -41,7 +41,7 @@ The tag triggers `.github/workflows/dockerhub.yml`. The job:
 2. Builds `linux/amd64` locally with refreshed base layers.
 3. Runs Docker Scout against the local image and fails on ANY known CVE.
 4. Verifies the app version matches the approved release tag.
-5. Pushes the same scanned image to Docker Hub with tag `0.2.0-beta.2`.
+5. Pushes the same scanned image to Docker Hub with tag `0.2.0-beta.3`.
 
 The old `0.2.0-beta.1` tag is not remediated automatically and should not be
 used or recommended. Do not use `latest` for an unvalidated beta.
@@ -49,7 +49,7 @@ used or recommended. Do not use `latest` for an unvalidated beta.
 If all stages pass, users can run:
 
 ```bash
-docker pull byte2craft/nixfence-community:0.2.0-beta.2
+docker pull byte2craft/nixfence-community:0.2.0-beta.3
 docker compose up -d --no-build
 ```
 
