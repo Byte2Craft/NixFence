@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # require the vulnerable krb5 libraries found in Debian's SSH dependencies.
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates openssh-client-default \
-    && ! apk info -e krb5-libs \
+    && ! apk info -e openssh-client-krb5 \
     && python -m pip uninstall -y pip setuptools wheel \
     && addgroup -S -g 10001 nixfence \
     && adduser -S -D -H -h /home/nixfence -u 10001 -G nixfence nixfence \
