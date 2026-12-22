@@ -31,7 +31,7 @@ The systemd-run timer is designed to run even after SSH drops. Automated Rocky 9
 
 ## Image vulnerability policy
 
-The candidate container uses Alpine 3.24, no Kerberos OpenSSH client and no runtime pip.
+The candidate container uses Alpine 3.25, no Kerberos OpenSSH client and no runtime pip.
 The release workflow blocks publication if Docker Scout reports any known CVE.
 This has **not** yet been validated by a Docker build and Scout scan in this environment.
 Do not equate a scanner pass with VM rollback testing or independent application security review.

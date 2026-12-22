@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Keep build and runtime on the same current Python/Alpine line.
 # Check upstream security updates, rebuild with --pull and rescan before publication.
-ARG PYTHON_IMAGE=python:3.12.16-alpine3.24
+ARG PYTHON_IMAGE=python:3.12.16-alpine3.25
 
 FROM ${PYTHON_IMAGE} AS builder
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
@@ -21,8 +21,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/home/nixfence
 # Do not install openssh-client-krb5: the default OpenSSH client does not
 # require the vulnerable krb5 libraries found in Debian's SSH dependencies.
+# Alpine 3.25 does not carry the fix for CVE-2026-119586 yet, so only sqlite-libs
+# comes from edge. Drop that line once 3.25 has sqlite-libs 3.55.0 or later.
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates openssh-client-default \
+    && apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'sqlite-libs>=3.55.0-r0' \
     && ! apk info -e openssh-client-krb5 \
     && python -m pip uninstall -y pip setuptools wheel \
     && addgroup -S -g 10001 nixfence \
