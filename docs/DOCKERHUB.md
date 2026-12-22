@@ -35,6 +35,7 @@ git tag -a v0.2.0-beta.3 -m "NixFence Community beta container hardening"
 git push origin v0.2.0-beta.3
 ```
 
+Run the same workflow by hand first (`gh workflow run dockerhub.yml`): it builds and scans without publishing.
 The tag triggers `.github/workflows/dockerhub.yml`. The job:
 
 1. Runs Python tests and static checks.
