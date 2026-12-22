@@ -11,7 +11,7 @@ NixFence reaches a host over SSH as a dedicated user whose only sudo right is th
 
    This creates the `nixfence` user, authorizes the key without forwarding or a terminal, installs `/usr/local/libexec/nixfence-helper` and `nixfence-recover.service`, and writes `/etc/sudoers.d/nixfence`. Run it again to update the helper. The user must also be allowed by `AllowUsers`/`AllowGroups` if your sshd uses them.
 3. Verify the SSH host key fingerprint out of band; add the exact corresponding host key to `secrets/known_hosts`. The key must match the address/port used when enrolling.
-4. **Upgrading from any 0.2 release:** run the installer again; the panel rejects older helpers.
+4. **Upgrading from 0.3 or earlier:** run the installer again. The panel rejects 0.2 helpers; with a 0.3 helper it cannot enroll hosts or find outside changes.
 5. **Upgrading from 0.2.0-beta.2 or earlier:** remove the broader sudo rules you added for the SSH user. The installer prints the rules that are still active; only the helper should be listed.
 6. Verify the limit as the `nixfence` user: `sudo -n /usr/local/libexec/nixfence-helper inspect` prints JSON with `"firewalld": "running"`, and `sudo -n /bin/sh` is refused.
 7. Confirm the container can reach SSH on the target VM; host access must be restricted by networking and SSH authorized keys.
