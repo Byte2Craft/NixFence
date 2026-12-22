@@ -1,4 +1,5 @@
-"""Checks that run inside the NixFence image against the disposable host (see run.sh)."""
+"""Checks that run inside the NixFence image against the disposable host (see run.sh and vm.sh)."""
+import os
 import sys
 import time
 from pathlib import Path
@@ -13,10 +14,12 @@ DATA = Path("/data")
 settings = Settings(database=DATA / "it.sqlite3", admin_user="admin", admin_password_file=DATA / "unused",
                     ssh_key=DATA / "id_ed25519", known_hosts=DATA / "known_hosts", web_dir=Path("/app/web"),
                     cookie_secure=False, allowed_origin="http://127.0.0.1:8080")
+ADDRESS, PORT = os.getenv("IT_HOST", "managed-host"), int(os.getenv("IT_PORT", "22"))
 db = Database(settings.database)
 if not db.one("SELECT id FROM hosts"):
-    db.execute("INSERT INTO hosts (name,address,ssh_port,ssh_user,created_at) VALUES ('it','managed-host',22,'nixfence',0)")
-host = Host(1, "it", "managed-host", 22, "nixfence")
+    db.execute("INSERT INTO hosts (name,address,ssh_port,ssh_user,created_at) VALUES ('it',?,?,'nixfence',0)",
+               (ADDRESS, PORT))
+host = Host(1, "it", ADDRESS, PORT, "nixfence")
 ssh = SSH(settings, host)
 
 
@@ -72,9 +75,56 @@ def changes():
     expect(verify_change(db, host, ssh, op)["status"] == "reverted_verified", "rollback verified from host record")
 
 
+BOOLEAN = "httpd_can_network_connect"
+
+
+def stage_boolean(enabled, seconds):
+    return stage_change(db, host, ssh, kind="selinux_boolean", desired=enabled, seconds=seconds,
+                        target={"name": BOOLEAN})["id"]
+
+
+def state(op_id):
+    """[runtime, stored] as the host reports it now."""
+    return call(ssh, "status", op_id)["current"]
+
+
+def selinux():
+    expect(inspect(host, ssh)["selinux"] == "Enforcing", "SELinux is enforcing")
+    op = stage_boolean(True, 60)
+    expect(state(op) == [True, False], "staged boolean is runtime-only")
+    expect(revert_change(db, host, ssh, op)["status"] == "reverted_verified", "boolean reverted")
+    expect(state(op) == [False, False], "revert restored the boolean")
+    op = stage_boolean(True, 10)
+    time.sleep(20)
+    expect(state(op) == [False, False], "host timer rolled the boolean back")
+    expect(verify_change(db, host, ssh, op)["status"] == "reverted_verified", "boolean rollback verified")
+    op = stage_boolean(True, 120)
+    expect(confirm_change(db, host, ssh, op)["status"] == "confirmed", "boolean confirmed")
+    expect(state(op) == [True, True], "confirmed boolean is stored")
+
+
+def recovered():
+    """After a reboot: the pending change is undone, earlier confirmed changes are kept."""
+    op_id = db.one("SELECT id FROM operations WHERE status='pending'")["id"]
+    for _ in range(30):
+        if call(ssh, "status", op_id)["state"] != "pending":
+            break
+        time.sleep(2)
+    expect(verify_change(db, host, ssh, op_id)["status"] == "reverted_verified", "boot recovery undid the change")
+    expect(ports() == (["8443/tcp"], ["8443/tcp"]), "only the confirmed port is open")
+    boolean = db.one("SELECT id FROM operations WHERE kind='selinux_boolean' AND status='confirmed'")["id"]
+    expect(state(boolean) == [True, True], "confirmed boolean survived the reboot")
+
+
 command = sys.argv[1]
 if command == "changes":
     changes()
+elif command == "selinux":
+    selinux()
+elif command == "recovered":
+    recovered()
+elif command == "stage-boolean":
+    stage_boolean(sys.argv[2] == "on", int(sys.argv[3]))
 elif command == "stage":
     stage(int(sys.argv[2]), True, int(sys.argv[3]))
     expect(f"{sys.argv[2]}/tcp" in ports()[0], "change staged")

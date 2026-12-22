@@ -16,8 +16,8 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.0"
-PROTOCOL = 1
+VERSION = "1.1"
+PROTOCOL = 2
 SELF = "/usr/local/libexec/nixfence-helper"
 STATE_DIR = "/var/lib/nixfence"
 KEEP_SECONDS = 30 * 86400
@@ -36,10 +36,10 @@ class Failed(Exception):
     """A host command failed or its result could not be verified."""
 
 
-def run(*args, ok=(0,)):
+def run(*args, ok=(0,), timeout=20):
     try:
         res = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, universal_newlines=True, timeout=20, env=ENV)
+                             stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, env=ENV)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Failed("%s did not run: %s" % (args[0], type(exc).__name__))
     if ok is not None and res.returncode not in ok:
@@ -125,6 +125,15 @@ def boolean_state(name):
     return items[name]
 
 
+def stored_boolean(name):
+    """The value the boolean will have after a reboot."""
+    for line in run("semanage", "boolean", "-l", "-n", timeout=60)[1].splitlines():
+        found = re.match(r"(\S+)\s+\(\s*(?:on|off)\s*,\s*(on|off)\s*\)", line)
+        if found and found.group(1) == name:
+            return found.group(2) == "on"
+    raise Failed("Stored SELinux boolean value could not be read")
+
+
 def ssh_ports():
     """Ports sshd is configured for. 22 is protected as well if sshd cannot be read."""
     try:
@@ -135,11 +144,11 @@ def ssh_ports():
 
 
 def current(target):
-    """Return [runtime, permanent]; permanent is None for SELinux booleans."""
+    """Return [runtime, permanent]."""
     if target["kind"] == "firewall_port":
         return [port_state(target["zone"], target["spec"], False),
                 port_state(target["zone"], target["spec"], True)]
-    return [boolean_state(target["name"]), None]
+    return [boolean_state(target["name"]), stored_boolean(target["name"])]
 
 
 def set_runtime(target, enabled):
@@ -147,6 +156,14 @@ def set_runtime(target, enabled):
         set_port(target["zone"], target["spec"], enabled, False)
     else:
         run("setsebool", target["name"], "on" if enabled else "off")
+
+
+def set_permanent(target, enabled):
+    if target["kind"] == "firewall_port":
+        set_port(target["zone"], target["spec"], enabled, True)
+    else:
+        # Rebuilds the policy store, which can take a while, and sets the runtime value too.
+        run("setsebool", "-P", target["name"], "on" if enabled else "off", timeout=120)
 
 
 # --- durable operation records ---------------------------------------------
@@ -172,6 +189,11 @@ def save(op):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(path + ".tmp", path)
+    directory = os.open(STATE_DIR, os.O_RDONLY)
+    try:
+        os.fsync(directory)  # the decision must survive a power loss
+    finally:
+        os.close(directory)
 
 
 def records():
@@ -200,10 +222,9 @@ def stop_timer(op_id):
 def restore(op):
     """Put the recorded original state back and verify it. Safe to repeat."""
     target, before = op["target"], op["before"]
-    now = current(target)
-    if before[1] is not None and now[1] != before[1]:
-        set_port(target["zone"], target["spec"], before[1], True)
-    if now[0] != before[0]:
+    if current(target)[1] != before[1]:
+        set_permanent(target, before[1])
+    if current(target)[0] != before[0]:
         set_runtime(target, before[0])
     if current(target) != before:
         raise Failed("Restored state did not match the original")
@@ -271,7 +292,7 @@ def stage(op_id, seconds, target, desired):
             if not desired and protocol == "tcp" and port in ssh_ports():
                 raise Refused("Removing the SSH management port is blocked")
         before = current(target)
-        if all(state in (desired, None) for state in before):
+        if before == [desired, desired]:
             raise Refused("Host already has the requested state")
         op = {"id": op_id, "target": target, "desired": desired, "before": before,
               "state": "pending", "deadline": time.time() + seconds}
@@ -323,10 +344,9 @@ def cmd_confirm(op_id):
         target, desired = op["target"], op["desired"]
         if current(target)[0] != desired:
             raise Refused("Current runtime no longer matches the staged state")
-        if target["kind"] == "firewall_port":
-            set_port(target["zone"], target["spec"], desired, True)
-            if current(target) != [desired, desired]:
-                raise Failed("Permanent firewall state could not be verified; rollback stays scheduled")
+        set_permanent(target, desired)
+        if current(target) != [desired, desired]:
+            raise Failed("Permanent state could not be verified; rollback stays scheduled")
         # Saving the record is the decision. A rollback waiting for the lock sees it and exits.
         op["state"] = "confirmed"
         save(op)
@@ -354,6 +374,17 @@ def cmd_rollback(op_id):
         return {"id": op_id, "state": op["state"] if op else "unknown"}
 
 
+def cmd_recover():
+    """Started at boot: timers do not survive a reboot, so undo what was never confirmed."""
+    with lock():
+        restored = []
+        for op in records():
+            if op["state"] == "pending" and not timer_active(op["id"]):
+                restore(op)
+                restored.append(op["id"])
+        return {"restored": restored}
+
+
 def cmd_status(op_id):
     with lock():
         op = load(op_id)
@@ -364,7 +395,7 @@ COMMANDS = {
     "inspect": (cmd_inspect, 0), "booleans": (cmd_booleans, 0), "zone": (cmd_zone, 1),
     "stage-port": (cmd_stage_port, 6), "stage-boolean": (cmd_stage_boolean, 4),
     "confirm": (cmd_confirm, 1), "revert": (cmd_revert, 1),
-    "rollback": (cmd_rollback, 1), "status": (cmd_status, 1),
+    "rollback": (cmd_rollback, 1), "recover": (cmd_recover, 0), "status": (cmd_status, 1),
 }
 
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Undo unconfirmed NixFence changes after a reboot
+After=firewalld.service
+Wants=firewalld.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nixfence-helper recover
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target

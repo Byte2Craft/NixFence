@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test the released container image against a disposable systemd/firewalld host.
 #   tests/integration/run.sh [base-image]
-# Needs Docker with privileged containers. SELinux changes need a real VM and are not covered.
+# Needs Docker with privileged containers. SELinux and reboots are covered by vm.sh.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1  # Git Bash on Windows would rewrite container paths
 cd "$(dirname "$0")/../.."
@@ -41,7 +41,7 @@ on_host firewall-cmd --state
 docker exec "$id-app" ssh-keygen -q -t ed25519 -N '' -f /data/id_ed25519
 docker exec "$id-app" cat /data/id_ed25519.pub > "$tmp/key.pub"
 on_host mkdir -p /root/nixfence
-for file in host/nixfence-helper host/install.sh "$tmp/key.pub"; do
+for file in host/nixfence-helper host/nixfence-recover.service host/install.sh "$tmp/key.pub"; do
     docker cp -q "$file" "$id-host:/root/nixfence/"
 done
 on_host bash /root/nixfence/install.sh /root/nixfence/key.pub

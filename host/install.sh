@@ -12,13 +12,16 @@ helper=/usr/local/libexec/nixfence-helper
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ && $user != root ]] || { echo "Invalid SSH user." >&2; exit 1; }
 [[ $(wc -l < "$key_file") -le 1 ]] && ssh-keygen -lf "$key_file" >/dev/null \
     || { echo "$key_file is not a single SSH public key." >&2; exit 1; }
-for tool in firewall-cmd systemd-run getsebool sudo visudo; do
+command -v semanage >/dev/null \
+    || { echo "Missing semanage. Run: dnf install policycoreutils-python-utils" >&2; exit 1; }
+for tool in firewall-cmd systemd-run getsebool setsebool sudo visudo; do
     command -v "$tool" >/dev/null || { echo "Missing required command: $tool" >&2; exit 1; }
 done
 
 install -d -m 0755 /usr/local/libexec
 install -o root -g root -m 0755 "$here/nixfence-helper" "$helper"
 install -d -o root -g root -m 0700 /var/lib/nixfence
+install -o root -g root -m 0644 "$here/nixfence-recover.service" /etc/systemd/system/nixfence-recover.service
 
 id "$user" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user"
 home=$(getent passwd "$user" | cut -d: -f6)
@@ -32,7 +35,10 @@ if ! grep -qsF -- "$key" "$keys"; then
 fi
 chown "$user:$group" "$keys"
 chmod 0600 "$keys"
-command -v restorecon >/dev/null && restorecon -RF "$home/.ssh" "$helper" /var/lib/nixfence || true
+command -v restorecon >/dev/null && restorecon -RF "$home/.ssh" "$helper" /var/lib/nixfence \
+    /etc/systemd/system/nixfence-recover.service || true
+systemctl daemon-reload
+systemctl enable -q nixfence-recover.service
 
 # The helper is the only command this account may run as root.
 rule=$(mktemp)

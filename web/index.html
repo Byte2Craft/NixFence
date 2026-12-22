@@ -37,7 +37,7 @@
       <div class="top-actions"><button type="button" id="refresh" class="secondary">Refresh</button><button type="button" id="logout" class="ghost">Sign out</button></div>
     </header>
     <div id="flash" role="status" aria-live="polite" hidden></div>
-    <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewall port changes and runtime SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
+    <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewall port changes and SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
     <section class="stats"><div class="stat"><span>Enrolled hosts</span><strong id="host-count">0</strong><small>Verified SSH only</small></div><div class="stat"><span>Pending changes</span><strong id="pending-count">0</strong><small>Require confirmation</small></div><div class="stat"><span>Recent actions</span><strong id="event-count">0</strong><small>Local audit trail</small></div></section>
     <section class="panel" id="inventory"><div class="section-top"><div><p class="eyebrow">01 / HOST MANAGEMENT</p><h2>Managed Linux hosts</h2><p class="muted">Add a host only after pinning its SSH host key in the NixFence known_hosts file.</p></div><button id="load-hosts" class="secondary">Reload list</button></div>
       <form id="host-form" class="form-grid"><label>Host label <input id="host-name" placeholder="web-01" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
@@ -54,13 +54,13 @@
           <label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label>
           <button class="primary" type="submit">Stage firewall change</button></form>
       </div>
-      <div class="panel" id="selinux"><p class="eyebrow">03 / SELINUX</p><h2>SELinux booleans</h2><p class="muted">Read real booleans and temporarily toggle one with an independent rollback timer. Confirmation is runtime-only; it does not survive a reboot.</p>
+      <div class="panel" id="selinux"><p class="eyebrow">03 / SELINUX</p><h2>SELinux booleans</h2><p class="muted">Read real booleans and toggle one with an independent rollback timer. Staging changes the runtime value; confirmation also saves it across reboots, which can take up to a minute.</p>
         <label>Selected host <select class="host-select" id="selinux-host"><option value="">Select a host</option></select></label>
         <button type="button" class="secondary" id="load-booleans">Load live SELinux booleans</button>
         <form id="selinux-form" class="fields"><label>SELinux boolean <input list="boolean-list" id="boolean-name" placeholder="httpd_can_network_connect" required><datalist id="boolean-list"></datalist></label>
-          <label>Requested runtime state <select id="boolean-value"><option value="true">On</option><option value="false">Off</option></select></label>
+          <label>Requested state <select id="boolean-value"><option value="true">On</option><option value="false">Off</option></select></label>
           <label>Automatic rollback after <select id="boolean-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label>
-          <button class="primary" type="submit">Stage runtime boolean</button></form>
+          <button class="primary" type="submit">Stage SELinux change</button></form>
       </div>
     </section>
     <section class="panel" id="activity"><div class="section-top"><div><p class="eyebrow">04 / SAFETY CONTROLS</p><h2>Change transactions</h2><p class="muted">Confirm a change before its timer expires, or revert it. Expired operations need live verification; they are never assumed rolled back.</p></div></div>
