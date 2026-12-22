@@ -34,6 +34,16 @@ def compare(old: dict[str, list[str]], new: dict[str, list[str]]) -> list[dict]:
     return changes
 
 
+def compare_snapshots(db: Database, host_id: int, old: int, new: int) -> list[dict]:
+    states = []
+    for ident in (old, new):
+        row = db.one("SELECT state FROM snapshots WHERE id=? AND host_id=?", (ident, host_id))
+        if not row:
+            raise ChangeError("Saved state not found")
+        states.append(json.loads(row["state"]))
+    return compare(*states)
+
+
 def digest(state: dict) -> str:
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode("utf-8")).hexdigest()
 
