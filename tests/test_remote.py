@@ -161,3 +161,27 @@ def test_missing_helper_is_reported(enrolled):
     fake.sudo = lambda *a, **k: Result(1, "", "sudo: a password is required")
     out = client.get(f"/api/v1/hosts/{host_id}/inspect")
     assert out.status_code == 502 and "host/install.sh" in out.json()["detail"]
+
+
+def test_reboot_recovers_only_unconfirmed_changes(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    done = stage(client, headers, host_id, 8443).json()["id"]
+    assert act(client, headers, done, "confirm").status_code == 200
+    op_id = stage(client, headers, host_id).json()["id"]
+    assert fake.helper.cmd_recover()["restored"] == []  # its timer is still running
+    fake.ports[True].add("9090/tcp")  # power lost between the permanent rule and the decision
+    fake.timers.clear()
+    assert fake.helper.cmd_recover()["restored"] == [op_id]
+    assert fake.ports == {False: {"8443/tcp"}, True: {"8443/tcp"}}
+    assert act(client, headers, op_id, "verify").json()["status"] == "reverted_verified"
+
+
+def test_selinux_rollback_restores_differing_runtime_and_stored_values(enrolled):
+    client, _db, fake, headers, host_id = enrolled
+    name = "httpd_can_network_connect"
+    fake.booleans[name], fake.stored[name] = True, False
+    out = client.post(f"/api/v1/hosts/{host_id}/changes/selinux", headers=headers,
+                      json={"name": name, "enabled": False})
+    fake.stored[name] = True  # as if confirmation stopped halfway
+    assert fake.fire_timer(out.json()["id"]) == 0
+    assert (fake.booleans[name], fake.stored[name]) == (True, False)

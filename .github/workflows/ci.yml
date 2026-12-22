@@ -35,3 +35,25 @@ jobs:
       - run: bash tests/integration/run.sh "$BASE"
         env:
           BASE: ${{ matrix.base }}
+  host-vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: rocky-9
+            image: https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2
+            checksum: https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2.CHECKSUM
+          - name: almalinux-9
+            image: https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2
+            checksum: https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM
+    name: host-vm (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+      - run: sudo chmod 666 /dev/kvm
+      - run: bash tests/integration/vm.sh "$IMAGE" "$CHECKSUM"
+        env:
+          IMAGE: ${{ matrix.image }}
+          CHECKSUM: ${{ matrix.checksum }}

@@ -163,9 +163,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {"product": "NixFence", "brand": "Byte2craft", "edition": "Community",
                 "version": __version__, "host_support": "Rocky/Alma/RHEL 9",
                 "capabilities": ["verified SSH discovery", "live firewalld port operations",
-                                 "runtime SELinux boolean changes", "timed independent rollback",
+                                 "persistent SELinux boolean changes", "timed independent rollback",
                                  "audit trail", "offline policy analysis"],
-                "limitations": ["single-admin", "one port at a time", "SELinux changes are runtime-only",
+                "limitations": ["single-admin", "one port at a time",
                                 "no cross-distribution production validation yet"]}
 
     @app.get("/api/v1/hosts")
@@ -205,8 +205,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         h = load_host(host_id)
         try:
             items = call(ssh_factory(h), "booleans")["items"]
-            return {"items": [{"name": name, "enabled": items[name]} for name in sorted(items)],
-                    "persistent": False}
+            return {"items": [{"name": name, "enabled": items[name]} for name in sorted(items)]}
         except (ChangeError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 

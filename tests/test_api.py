@@ -126,7 +126,7 @@ def test_reject_duplicate_concurrent_host_operation(enrolled):
     assert two.status_code == 409
 
 
-def test_selinux_runtime_toggle_is_not_persistent(enrolled):
+def test_selinux_change_is_runtime_only_until_confirmed(enrolled):
     client, _db, fake, headers, host_id = enrolled
     listed = client.get(f"/api/v1/hosts/{host_id}/selinux/booleans").json()
     assert len(listed["items"]) == 2
@@ -134,12 +134,13 @@ def test_selinux_runtime_toggle_is_not_persistent(enrolled):
                       json={"name": "httpd_can_network_connect", "enabled": True})
     assert out.status_code == 200, out.text
     assert fake.booleans["httpd_can_network_connect"] is True
+    assert fake.stored["httpd_can_network_connect"] is False
     opid = out.json()["id"]
     out = client.post(f"/api/v1/operations/{opid}/confirm", headers=headers)
     assert out.status_code == 200, out.text
-    assert out.json() == {"id": opid, "status": "confirmed_runtime_only", "persistent": False}
+    assert out.json() == {"id": opid, "status": "confirmed", "persistent": True}
     assert not fake.timers
-    assert not any("-P" in c for c in fake.calls)
+    assert fake.stored["httpd_can_network_connect"] is True
 
 
 def test_policy_analysis_requires_session_and_csrf(authenticated):

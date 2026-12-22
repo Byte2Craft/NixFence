@@ -14,10 +14,10 @@ from .database import Database
 from .ssh import Host, RemoteError, SSH
 
 HELPER = "/usr/local/libexec/nixfence-helper"
-PROTOCOL = 1
+PROTOCOL = 2
 _SUPPORTED = {"rocky", "almalinux", "rhel"}
 _UNKNOWN_BEFORE = -1  # the host has not yet reported the state it recorded before the change
-_STAGING_GRACE = 120  # seconds a stage request may still be running
+_STAGING_GRACE = 240  # seconds a stage request may still be running
 _UNRESOLVED = ("pending", "needs_review", "reverting", "confirming", "staging")
 
 
@@ -26,8 +26,10 @@ class ChangeError(ValueError):
 
 
 def call(ssh: SSH, *args: str) -> dict:
-    """Run one helper operation. Raises ChangeError when refused, RemoteError when it failed."""
-    res = ssh.sudo(HELPER, *args, expect=(0, 1, 2), timeout=60)
+    """Run one helper operation. Saving an SELinux boolean rebuilds the policy, hence the timeout.
+
+    Raises ChangeError when refused, RemoteError when it failed."""
+    res = ssh.sudo(HELPER, *args, expect=(0, 1, 2), timeout=180)
     try:
         reply = json.loads(res.stdout)
         ok = reply["ok"]
@@ -113,20 +115,14 @@ def stage_change(db: Database, host: Host, ssh: SSH, *, kind: str, target: dict,
     return {"id": op_id, "host_id": host.id, "kind": kind, "target": target,
             "desired": desired, "status": "pending", "expires_at": expires_at,
             "rollback_seconds": seconds,
-            "confirmation_note": ("Confirm makes the port permanent" if kind == "firewall_port"
-                                  else "Confirm leaves a runtime-only SELinux boolean; not persistent")}
+            "confirmation_note": "Confirm makes the change permanent"}
 
 
 def _finish(db: Database, host: Host, op: dict, status: str, detail: str = "") -> dict:
     _set(db, op["id"], status, detail)
-    action = {"confirmed": "change_confirmed", "confirmed_runtime_only": "change_confirmed",
-              "reverted_verified": "change_reverted", "failed": "change_not_applied"}[status]
+    action = {"confirmed": "change_confirmed", "reverted_verified": "change_reverted", "failed": "change_not_applied"}[status]
     db.audit(action, host_id=host.id, detail={"id": op["id"], "status": status})
     return {"id": op["id"], "status": status, "persistent": status == "confirmed"}
-
-
-def _confirmed_status(op: dict) -> str:
-    return "confirmed" if op["kind"] == "firewall_port" else "confirmed_runtime_only"
 
 
 def confirm_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
@@ -143,7 +139,7 @@ def confirm_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
         _set(db, op_id, "needs_review", str(exc))
         db.audit("confirm_needs_review", host_id=host.id, detail={"id": op_id})
         raise RemoteError(f"Confirmation incomplete; rollback may still run. Check the host. {exc}") from exc
-    return _finish(db, host, op, _confirmed_status(op))
+    return _finish(db, host, op, "confirmed")
 
 
 def revert_change(db: Database, host: Host, ssh: SSH, op_id: str) -> dict:
@@ -172,7 +168,7 @@ def _resolve(db: Database, host: Host, ssh: SSH, op: dict) -> dict:
         reply = call(ssh, "status", op["id"])
         state = reply["state"]
         if state == "confirmed":
-            return _finish(db, host, op, _confirmed_status(op))
+            return _finish(db, host, op, "confirmed")
         if state == "reverted":
             return _finish(db, host, op, "reverted_verified")
         if state == "unknown":

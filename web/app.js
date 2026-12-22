@@ -168,9 +168,9 @@ $('selinux-form').addEventListener('submit', async (event) => {
     const host = selectedHost('selinux-host');
     const data = {name: $('boolean-name').value, enabled: $('boolean-value').value === 'true',
                   rollback_seconds: Number($('boolean-timeout').value)};
-    if (!confirm(`Change runtime SELinux boolean '${data.name}' on ${hostLabel(host)}?\nRequires an active host-side rollback timer.`)) return;
+    if (!confirm(`Change SELinux boolean '${data.name}' on ${hostLabel(host)}?\nRequires an active host-side rollback timer.`)) return;
     const result = await api(`/api/v1/hosts/${host}/changes/selinux`, 'POST', data);
-    flash(`Runtime SELinux change staged. Confirm before ${new Date(result.expires_at * 1000).toLocaleString()}. Confirmation is NOT persistent.`);
+    flash(`SELinux change staged. ${result.confirmation_note}. Confirm before ${new Date(result.expires_at * 1000).toLocaleString()} or it will roll back.`);
     await reload();
   } catch (error) { flash(error.message, true); await reload(); }
 });

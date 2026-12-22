@@ -2,14 +2,14 @@
 
 NixFence reaches a host over SSH as a dedicated user whose only sudo right is the NixFence host helper. The helper has not been independently reviewed; use disposable VMs or dedicated hosts for this beta.
 
-1. Enable `sshd`, `firewalld`, `systemd` and SELinux. Use a supported Rocky/Alma/RHEL 9 VM.
-2. Copy `host/nixfence-helper`, `host/install.sh` and the public key `secrets/id_ed25519.pub` to the host, read both files, and run as root:
+1. Enable `sshd`, `firewalld`, `systemd` and SELinux, and install `semanage` (`dnf install policycoreutils-python-utils`). Use a supported Rocky/Alma/RHEL 9 VM.
+2. Copy the `host/` directory and the public key `secrets/id_ed25519.pub` to the host, read the files, and run as root inside `host/`:
 
    ```bash
-   bash install.sh id_ed25519.pub
+   bash install.sh /path/to/id_ed25519.pub
    ```
 
-   This creates the `nixfence` user, authorizes the key without forwarding or a terminal, installs `/usr/local/libexec/nixfence-helper`, and writes `/etc/sudoers.d/nixfence`. Run it again to update the helper. The user must also be allowed by `AllowUsers`/`AllowGroups` if your sshd uses them.
+   This creates the `nixfence` user, authorizes the key without forwarding or a terminal, installs `/usr/local/libexec/nixfence-helper` and `nixfence-recover.service`, and writes `/etc/sudoers.d/nixfence`. Run it again to update the helper. The user must also be allowed by `AllowUsers`/`AllowGroups` if your sshd uses them.
 3. Verify the SSH host key fingerprint out of band; add the exact corresponding host key to `secrets/known_hosts`. The key must match the address/port used when enrolling.
 4. **Upgrading from 0.2.0-beta.2 or earlier:** remove the broader sudo rules you added for the SSH user. The installer prints the rules that are still active; only the helper should be listed.
 5. Verify the limit as the `nixfence` user: `sudo -n /usr/local/libexec/nixfence-helper inspect` prints JSON with `"firewalld": "running"`, and `sudo -n /bin/sh` is refused.

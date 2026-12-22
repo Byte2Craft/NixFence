@@ -4,6 +4,8 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,8 @@ def load_helper(state_dir):
     loader.exec_module(module)
     module.STATE_DIR = str(state_dir)
     module.lock = contextlib.nullcontext
+    if os.name == "nt":  # directories cannot be opened there; the helper itself only runs on Linux
+        module.save = lambda op: Path(module.record_path(op["id"])).write_text(json.dumps(op), encoding="utf-8")
     return module
 
 
@@ -38,6 +42,7 @@ class FakeHost:
         self.requests = []       # what arrived over SSH
         self.ports = {False: set(), True: set()}  # keyed by permanent
         self.booleans = {"httpd_can_network_connect": False, "nis_enabled": True}
+        self.stored = dict(self.booleans)
         self.timers = set()
         self.fail = lambda args: False
         self.drop_reply = False
@@ -61,7 +66,7 @@ class FakeHost:
         return {"os": self.os, "firewalld": self.firewalld, "selinux": "Enforcing", "default_zone": "public",
                 "zones": ["public", "home"], "active_zones": "public", "zone_details": "", "helper_version": "test"}
 
-    def command(self, *args, ok=(0,)):
+    def command(self, *args, ok=(0,), timeout=20):
         self.calls.append(args)
         if self.fail(args):
             raise self.helper.Failed(f"{args[0]} failed")
@@ -85,8 +90,14 @@ class FakeHost:
         if args == ("getsebool", "-a"):
             return 0, "\n".join(f"{k} --> {'on' if v else 'off'}" for k, v in self.booleans.items())
         if args[0] == "setsebool":
-            self.booleans[args[1]] = args[2] == "on"
+            if args[1] == "-P":
+                self.stored[args[2]] = args[3] == "on"
+            self.booleans[args[-2]] = args[-1] == "on"
             return 0, ""
+        if args == ("semanage", "boolean", "-l", "-n"):
+            word = {True: "on", False: "off"}
+            return 0, "\n".join(f"{k:<30} ({word[v]:<5},{word[self.stored[k]]:>5})  Allow {k}"
+                                for k, v in self.booleans.items())
         if args == ("sshd", "-T"):
             return 0, "port 22\nport 2222\naddressfamily any"
         if args[0] == "systemd-run":

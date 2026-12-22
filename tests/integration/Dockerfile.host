@@ -3,7 +3,7 @@
 ARG BASE=rockylinux/rockylinux:9
 FROM ${BASE}
 RUN dnf -y install systemd firewalld sudo openssh-server openssh-clients libselinux-utils \
-        policycoreutils iproute util-linux \
+        policycoreutils-python-utils iproute util-linux \
     && dnf clean all \
     && sed -i 's/^IPv6_rpfilter=.*/IPv6_rpfilter=no/' /etc/firewalld/firewalld.conf \
     && systemctl enable firewalld sshd \

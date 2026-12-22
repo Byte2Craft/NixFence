@@ -6,7 +6,9 @@
 - The SSH user can no longer run a shell or other tools as root; sudo is limited to `nixfence-helper`.
 - The host keeps the authoritative operation record, retries failed rollbacks and refuses to remove any port sshd is configured for.
 - "Check host" resolves an operation after a lost connection or an expired deadline.
-- Integration tests run the container image against real systemd and firewalld on Rocky 9 and AlmaLinux 9.
+- Confirmed SELinux booleans are now stored across reboots. Hosts need `semanage` (package `policycoreutils-python-utils`).
+- A boot service undoes changes that were not confirmed before a reboot.
+- Integration tests run the container image against Rocky 9 and AlmaLinux 9, in containers and in VMs with SELinux enforcing.
 
 ## 0.2.0-beta.2 - Image security refresh (not production validated)
 
