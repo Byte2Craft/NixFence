@@ -130,6 +130,9 @@ def _finish(db: Database, host: Host, op: dict, status: str, detail: str = "") -
     _set(db, op["id"], status, detail)
     action = {"confirmed": "change_confirmed", "reverted_verified": "change_reverted", "failed": "change_not_applied"}[status]
     db.audit(action, host_id=host.id, detail={"id": op["id"], "status": status})
+    if status == "confirmed":
+        from .drift import expect_change  # drift builds on this module
+        expect_change(db, op)
     return {"id": op["id"], "status": status, "persistent": status == "confirmed"}
 
 

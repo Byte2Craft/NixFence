@@ -20,8 +20,8 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 
 ## 0.4 — Know what changed
 
-- [ ] Saved snapshots of each host's firewall and SELinux state
-- [ ] Drift warnings when a host was changed outside NixFence
+- [x] Saved snapshots of each host's firewall and SELinux state
+- [x] Drift warnings when a host was changed outside NixFence
 - [ ] Readable difference between two snapshots
 - [ ] Backup, restore and audit export from the panel
 

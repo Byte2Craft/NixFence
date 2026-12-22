@@ -14,7 +14,7 @@ Browser (loopback-only) -> FastAPI (cookie auth + CSRF)
                                 systemd-run rollback timer
 ```
 
-The SSH backend has **no arbitrary command execution endpoint**. The SSH user's only sudo right is `/usr/local/libexec/nixfence-helper`, a root-owned Python program with a fixed list of operations: inspect, list booleans, show a zone, stage a port, service, source-restricted port or boolean, confirm, revert and status. It validates every argument itself and does not trust the control plane.
+The SSH backend has **no arbitrary command execution endpoint**. The SSH user's only sudo right is `/usr/local/libexec/nixfence-helper`, a root-owned Python program with a fixed list of operations: inspect, list booleans, show a zone, take a snapshot of the firewall and SELinux state, stage a port, service, source-restricted port or boolean, confirm, revert and status. It validates every argument itself and does not trust the control plane.
 
 ## Staged operation
 

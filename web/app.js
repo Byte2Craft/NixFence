@@ -139,9 +139,52 @@ async function inspectHost(id) {
     $('service-options').replaceChildren(...info.services.map(name => new Option(name)));
     $('fw-zone').value = kept; $('fw-zone').dataset.host = String(id);
     $('host-summary').textContent = `${info.host}: ${info.os.name}, firewalld ${info.firewalld}, SELinux ${info.selinux}`;
-    await loadZone(id); flash('');
+    await loadZone(id); flash(''); loadDrift(id);
     $('firewall').scrollIntoView({block: 'nearest', behavior: 'smooth'});
-  } catch (error) { clearZone('The host state could not be read.'); flash(error.message, true); }
+  } catch (error) { clearZone('The host state could not be read.'); hideDrift(); flash(error.message, true); }
+}
+// "runtime/public/ports" -> "public ports, now"
+function itemName(item) {
+  const [scope, group, ...rest] = item.split('/');
+  if (scope === 'firewall') return 'default zone';
+  if (scope === 'selinux') return group === 'mode' ? 'SELinux mode' : `SELinux ${rest.join('/')}, ${group === 'runtime' ? 'now' : 'after reboot'}`;
+  return `${group} ${rest.join('/')}, ${scope === 'runtime' ? 'now' : 'after reboot'}`;
+}
+const SINGLE_VALUE = /^(firewall|selinux)\/|\/(target|masquerade|forward|icmp-block-inversion)$/;
+function describeDrift({item, added, removed}) {
+  if (SINGLE_VALUE.test(item) && added.length && removed.length) return [`${itemName(item)}: changed from ${removed} to ${added}`];
+  return [...added.map(entry => `${itemName(item)}: added ${entry}`), ...removed.map(entry => `${itemName(item)}: removed ${entry}`)];
+}
+let driftRequest = 0;
+function hideDrift() { driftRequest += 1; $('drift').hidden = true; }
+async function loadDrift(id) {
+  hideDrift();
+  const request = driftRequest;
+  const show = (title, lines, digest) => {
+    if (request !== driftRequest) return;  // another host was opened meanwhile
+    $('drift-title').textContent = title;
+    $('drift-list').replaceChildren(...lines.map(line => text('li', line)));
+    $('drift-list').hidden = !lines.length;
+    $('drift-accept').hidden = !digest;
+    $('drift-accept').onclick = () => acceptDrift(id, digest);
+    $('drift').classList.toggle('is-clean', !digest);
+    $('drift').hidden = false;
+  };
+  try {
+    const out = await api(`/api/v1/hosts/${id}/drift`);
+    if (!out.expected) { show('No expected state is saved for this host yet. Review the rules below, then accept them.', [], out.digest); return; }
+    const lines = out.changes.flatMap(describeDrift);
+    if (lines.length) show('Changed outside NixFence', lines, out.digest);
+    else show('No changes outside NixFence.', []);
+  } catch (error) { show(`Changes outside NixFence were not checked. ${error.message}`, []); }
+}
+async function acceptDrift(id, digest) {
+  if (!confirm(`Accept the current state of ${hostLabel(id)} as expected?\nThe host itself is not changed. These differences will no longer be shown.`)) return;
+  try {
+    await api(`/api/v1/hosts/${id}/drift/accept`, 'POST', {digest});
+    flash('Current state accepted.'); await reload();
+  } catch (error) { flash(error.message, true); }
+  await loadDrift(id);
 }
 function clearZone(message) {
   $('port-rows').replaceChildren(emptyRow(message, 4));
@@ -179,7 +222,7 @@ async function loadZone(id) {
   if (rows.length) $('port-rows').replaceChildren(...rows);
 }
 async function reloadShownZone(hostId) {
-  if ($('fw-zone').dataset.host === String(hostId) && $('firewall-host').value === String(hostId)) await loadZone(hostId);
+  if ($('fw-zone').dataset.host === String(hostId) && $('firewall-host').value === String(hostId)) { await loadZone(hostId); loadDrift(hostId); }
 }
 async function removeHost(host) {
   const path = `/api/v1/hosts/${host.id}`;
@@ -188,7 +231,7 @@ async function removeHost(host) {
     const open = operations.some(op => op.host_id === host.id && UNRESOLVED.includes(op.status));
     if (open && !confirm(`${host.name} has an unresolved change. If it was not confirmed, only the host's own timer will undo it.\nRemove the host anyway?`)) return;
     await api(open ? `${path}?force=true` : path, 'DELETE');
-    if ($('fw-zone').dataset.host === String(host.id)) { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); }
+    if ($('fw-zone').dataset.host === String(host.id)) { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); hideDrift(); }
     flash(`Removed ${host.name}.`); await reload();
   } catch (error) { flash(error.message, true); }
 }
@@ -199,7 +242,7 @@ async function stageFirewall(change) {
     if (!confirm(`Stage ${data.allow ? 'ALLOW' : 'REMOVE'} ${ruleName(data)} in zone ${data.zone} on ${hostLabel(host)}?\nA remote rollback timer will be started before the runtime rule is changed.`)) return;
     const result = await api(`/api/v1/hosts/${host}/changes/${data.service ? 'service' : 'firewall'}`, 'POST', data);
     flash(`Change staged. ${result.confirmation_note}.\nConfirm before ${new Date(result.expires_at * 1000).toLocaleString()} or it will roll back.`);
-    await loadZone(host);
+    await loadZone(host); loadDrift(host);
   } catch (error) { flash(error.message, true); }
   await reload();
 }
@@ -273,7 +316,7 @@ $('fw-zone').addEventListener('change', () => {
 });
 $('firewall-host').addEventListener('change', () => {
   if ($('firewall-host').value) inspectHost(Number($('firewall-host').value));
-  else { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); }
+  else { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); hideDrift(); }
 });
 $('load-booleans').addEventListener('click', async () => {
   try {

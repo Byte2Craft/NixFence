@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Action required:** run `host/install.sh` again on each host. Everything else keeps working with the 0.3 helper, but enrolling hosts and finding outside changes need the new one.
+- The panel shows firewall and SELinux changes that were made on a host outside NixFence. They stay visible until an administrator accepts them.
+- NixFence saves the state of a host when it is enrolled, after each confirmed change and when a state is accepted.
+
 ## 0.3.0-beta.1 (not production validated)
 
 - **Action required:** run `host/install.sh` again on each host. The panel rejects older helpers until then; rollbacks already scheduled on a host keep working.

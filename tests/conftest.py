@@ -87,6 +87,10 @@ class FakeHost:
             raise self.helper.Failed(f"{args[0]} failed")
         if args[0] == "firewall-cmd":
             action, _, value = args[-1].partition("=")
+            if action == "--get-default-zone":
+                return 0, "public"
+            if action == "--list-all-zones":
+                return 0, self.list_all_zones("--permanent" in args)
             if action == "--get-zones":
                 return 0, "public home"
             if action == "--get-services":
@@ -103,6 +107,8 @@ class FakeHost:
                 return (0, "yes") if covered else (1, "no")
             getattr(rules, {"add": "add", "remove": "discard"}[verb])(value)
             return 0, "success"
+        if args == ("getenforce",):
+            return 0, "Enforcing"
         if args == ("getsebool", "-a"):
             return 0, "\n".join(f"{k} --> {'on' if v else 'off'}" for k, v in self.booleans.items())
         if args[0] == "setsebool":
@@ -125,6 +131,15 @@ class FakeHost:
             self.timers.discard(args[2])
             return 0, ""
         raise AssertionError(f"Unexpected host command {args}")
+
+    def list_all_zones(self, permanent):
+        ports, services, rich = (self.rules[name][permanent] for name in ("port", "service", "rich-rule"))
+        active = "" if permanent else " (default, active)"
+        return "\n".join([
+            "home", "  target: default", "  services: ssh", "  ports: ", "  rich rules: ", "",
+            "public" + active, "  target: default", "  interfaces: " + ("" if permanent else "eth0"),
+            "  services: " + " ".join(services), "  ports: " + " ".join(ports), "  forward-ports: ",
+            "\tport=80:proto=tcp:toport=8080:toaddr=", "  rich rules: ", *("\t" + rule for rule in rich)])
 
     def fire_timer(self, op_id):
         """What systemd does at the deadline."""

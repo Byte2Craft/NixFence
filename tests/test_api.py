@@ -34,7 +34,7 @@ def test_real_enrollment_and_inspection(enrolled):
     assert inspect["firewalld"] == "running"
     assert inspect["os"]["id"] == "rocky"
     assert inspect["selinux"] == "Enforcing"
-    assert {request[1] for request in fake.requests} == {"inspect"}
+    assert {request[1] for request in fake.requests} == {"inspect", "snapshot"}
 
 
 def test_reject_unsupported_distro(authenticated):
