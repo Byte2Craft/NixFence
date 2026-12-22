@@ -1,7 +1,47 @@
 # NixFence Community Roadmap
 
-- **Current 0.2 beta:** verified SSH, real firewalld port operations, runtime SELinux boolean operations, local auth and timed host rollback.
-- **Next community beta:** constrained host privilege helper, persistent SELinux booleans, and container and VM tests (done); RHEL 9 tests, richer firewall intent and idempotence, durable revision history and explicit backup/restore.
-- **Community 1.0:** stable distro/backend support matrix, policy diff and canary batches, multi-admin authorization, security review and reliable upgrades.
+The order below is the plan, not a promise. Every item ships with tests on Rocky 9 and AlmaLinux 9 before it is marked done.
+
+## 0.2 — Safe changes on one host (released)
+
+- [x] Verified SSH, port changes with a host-side rollback timer, local login and audit trail
+- [x] Constrained root helper instead of broad sudo
+- [x] SELinux booleans that persist after confirmation
+- [x] Recovery of unconfirmed changes after a reboot
+- [x] Container and VM tests, including power loss
+
+## 0.3 — Express what a firewall should do
+
+- [x] Database upgrades that keep existing hosts and history
+- [x] Allow and remove firewalld services such as `https`
+- [x] Open a port only to a chosen network, for example a database to `10.0.0.0/8`
+- [ ] Port ranges, including a safe rollback when ranges overlap
+- [ ] Panel login that supports changing the password
+
+## 0.4 — Know what changed
+
+- [ ] Saved snapshots of each host's firewall and SELinux state
+- [ ] Drift warnings when a host was changed outside NixFence
+- [ ] Readable difference between two snapshots
+- [ ] Backup, restore and audit export from the panel
+
+## 0.5 — Many hosts
+
+- [ ] Host groups
+- [ ] One change across a group, starting with a canary host and stopping on the first failure
+- [ ] Apply a policy from the offline analyzer, with a preview of every change
+
+## 0.6 — More than one administrator
+
+- [ ] Several users with viewer, operator and administrator roles
+- [ ] Audit entries that name the user
+- [ ] Optional approval by a second person before a change
+
+## 1.0 — Production readiness
+
+- [ ] Independent security review of the control plane and the host helper
+- [ ] Tests on RHEL 9 itself, and support for Enterprise Linux 10
+- [ ] Documented and tested upgrades between releases
+- [ ] A published support matrix
 
 Pro/Enterprise commercial modules are not part of this open-source repository. Essential safety controls and export rights must remain available to Community users.

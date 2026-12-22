@@ -14,7 +14,7 @@ from .database import UNRESOLVED, Database
 from .ssh import Host, RemoteError, SSH
 
 HELPER = "/usr/local/libexec/nixfence-helper"
-PROTOCOL = 2
+PROTOCOL = 3
 _SUPPORTED = {"rocky", "almalinux", "rhel"}
 _UNKNOWN_BEFORE = -1  # the host has not yet reported the state it recorded before the change
 _STAGING_GRACE = 240  # seconds a stage request may still be running
@@ -81,12 +81,16 @@ def stage_change(db: Database, host: Host, ssh: SSH, *, kind: str, target: dict,
                  desired: bool, seconds: int) -> dict:
     op_id = uuid4().hex
     state = "on" if desired else "off"
-    if kind == "firewall_port":
+    if kind in ("firewall_port", "firewall_source_port"):
         # The helper protects the ports sshd listens on; this also covers a forwarded SSH port.
         if not desired and target["port"] == host.ssh_port and target["protocol"] == "tcp":
             raise ChangeError("Removing the SSH management port is blocked")
         command = ("stage-port", op_id, str(seconds), target["zone"], str(target["port"]),
                    target["protocol"], state)
+        if kind == "firewall_source_port":
+            command = ("stage-source-port", *command[1:-1], target["source"], state)
+    elif kind == "firewall_service":
+        command = ("stage-service", op_id, str(seconds), target["zone"], target["service"], state)
     elif kind == "selinux_boolean":
         command = ("stage-boolean", op_id, str(seconds), target["name"], state)
     else:
@@ -191,10 +195,12 @@ def _matches_original(ssh: SSH, op: dict) -> bool:
     target = json.loads(op["target"])
     if op["kind"] == "selinux_boolean":
         return call(ssh, "booleans")["items"].get(target["name"]) == bool(op["before_runtime"])
-    ports = call(ssh, "zone", target["zone"])
+    if op["kind"] != "firewall_port":
+        return False
+    ports = call(ssh, "zone", target["zone"])["ports"]
     spec = f"{target['port']}/{target['protocol']}"
-    return ((spec in ports["runtime_ports"].split()) == bool(op["before_runtime"])
-            and (spec in ports["permanent_ports"].split()) == bool(op["before_permanent"]))
+    return ((spec in ports["runtime"]) == bool(op["before_runtime"])
+            and (spec in ports["permanent"]) == bool(op["before_permanent"]))
 
 
 def expire_operations(db: Database) -> None:

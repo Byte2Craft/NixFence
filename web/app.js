@@ -22,7 +22,8 @@ async function api(path, method = 'GET', data = null) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && path !== '/api/auth/login') showLogin();
-    const detail = typeof payload.detail === 'string' ? payload.detail : JSON.stringify(payload.detail || payload);
+    const detail = typeof payload.detail === 'string' ? payload.detail
+      : Array.isArray(payload.detail) ? payload.detail.map(d => `${d.loc.at(-1)}: ${d.msg}`).join('\n') : JSON.stringify(payload);
     throw new Error(detail || `HTTP ${response.status}`);
   }
   return payload;
@@ -88,10 +89,14 @@ async function reload() {
   }
   if (!audit.length) ar.appendChild(emptyRow('No audit events yet.', 4));
 }
+function ruleName(target) {
+  if (target.service) return `service ${target.service}`;
+  return `${target.port}/${target.protocol}${target.source ? ` from ${target.source}` : ''}`;
+}
 function describe(op) {
   const target = JSON.parse(op.target);
   if (op.kind === 'selinux_boolean') return `Set ${target.name} ${op.desired}`;
-  return `${op.desired === 'on' ? 'Allow' : 'Remove'} ${target.port}/${target.protocol} (${target.zone})`;
+  return `${op.desired === 'on' ? 'Allow' : 'Remove'} ${ruleName(target)} (${target.zone})`;
 }
 function deadline(op) {
   const left = Math.round(op.expires_at - Date.now() / 1000);
@@ -130,6 +135,7 @@ async function inspectHost(id) {
     $('firewall-host').value = String(id); $('selinux-host').value = String(id);
     const kept = $('fw-zone').dataset.host === String(id) ? $('fw-zone').value : info.default_zone;
     $('fw-zone').replaceChildren(...info.zones.map(zone => new Option(zone)));
+    $('service-options').replaceChildren(...info.services.map(name => new Option(name)));
     $('fw-zone').value = kept; $('fw-zone').dataset.host = String(id);
     $('host-summary').textContent = `${info.host}: ${info.os.name}, firewalld ${info.firewalld}, SELinux ${info.selinux}`;
     await loadZone(id); flash('');
@@ -137,25 +143,35 @@ async function inspectHost(id) {
   } catch (error) { clearZone('The host state could not be read.'); flash(error.message, true); }
 }
 function clearZone(message) {
-  $('port-rows').replaceChildren(emptyRow(message, 4)); $('service-list').textContent = '';
+  $('port-rows').replaceChildren(emptyRow(message, 4));
+}
+// Turn a firewalld entry into the change that removes it; null when the panel cannot manage it.
+const SOURCE_RULE = /^rule family="ipv[46]" source address="([^"]+)" port port="(\d+)" protocol="(tcp|udp)" accept$/;
+function portTarget(entry) {
+  const found = /^(\d+)\/(tcp|udp)$/.exec(entry);
+  return found && {port: Number(found[1]), protocol: found[2]};
+}
+function sourceTarget(entry) {
+  const found = SOURCE_RULE.exec(entry);
+  return found && {port: Number(found[2]), protocol: found[3], source: found[1]};
 }
 async function loadZone(id) {
   const zone = $('fw-zone').value;
   const state = await api(`/api/v1/hosts/${id}/firewall?zone=${encodeURIComponent(zone)}`);
-  const now = state.runtime_ports.split(' ').filter(Boolean), saved = state.permanent_ports.split(' ').filter(Boolean);
-  const all = [...new Set([...now, ...saved])].sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
-  clearZone('No individually opened ports in this zone.');
-  if (all.length) $('port-rows').replaceChildren();
-  for (const spec of all) {
-    const tr = document.createElement('tr');
-    cell(tr, spec); cell(tr, now.includes(spec) ? 'open' : 'closed'); cell(tr, saved.includes(spec) ? 'open' : 'closed');
-    const td = document.createElement('td'), single = /^(\d+)\/(tcp|udp)$/.exec(spec);
-    if (single) {
-      td.append(button('Remove', () => stageFirewall({zone, port: Number(single[1]), protocol: single[2], allow: false})));
+  clearZone('No rules in this zone.');
+  const rows = [];
+  for (const [list, toTarget] of [[state.services, service => ({service})], [state.ports, portTarget], [state.rich_rules, sourceTarget]]) {
+    const entries = [...new Set([...list.runtime, ...list.permanent])];
+    entries.sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
+    for (const entry of entries) {
+      const target = toTarget(entry), tr = document.createElement('tr'), td = document.createElement('td');
+      tr.append(text('td', target ? ruleName(target) : entry, 'rule'));
+      cell(tr, list.runtime.includes(entry) ? 'yes' : 'no'); cell(tr, list.permanent.includes(entry) ? 'yes' : 'no');
+      if (target) td.append(button('Remove', () => stageFirewall({zone, ...target, allow: false})));
+      tr.append(td); rows.push(tr);
     }
-    tr.append(td); $('port-rows').append(tr);
   }
-  $('service-list').textContent = `Services also allowed in this zone: ${state.runtime_services || 'none'}`;
+  if (rows.length) $('port-rows').replaceChildren(...rows);
 }
 async function reloadShownZone(hostId) {
   if ($('fw-zone').dataset.host === String(hostId) && $('firewall-host').value === String(hostId)) await loadZone(hostId);
@@ -167,7 +183,7 @@ async function removeHost(host) {
     const open = operations.some(op => op.host_id === host.id && UNRESOLVED.includes(op.status));
     if (open && !confirm(`${host.name} has an unresolved change. If it was not confirmed, only the host's own timer will undo it.\nRemove the host anyway?`)) return;
     await api(open ? `${path}?force=true` : path, 'DELETE');
-    if ($('fw-zone').dataset.host === String(host.id)) { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see its open ports.'); }
+    if ($('fw-zone').dataset.host === String(host.id)) { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); }
     flash(`Removed ${host.name}.`); await reload();
   } catch (error) { flash(error.message, true); }
 }
@@ -175,8 +191,8 @@ async function stageFirewall(change) {
   try {
     const host = selectedHost('firewall-host');
     const data = {...change, rollback_seconds: Number($('fw-timeout').value)};
-    if (!confirm(`Stage ${data.allow ? 'ALLOW' : 'REMOVE'} ${data.port}/${data.protocol} in zone ${data.zone} on ${hostLabel(host)}?\nA remote rollback timer will be started before the runtime rule is changed.`)) return;
-    const result = await api(`/api/v1/hosts/${host}/changes/firewall`, 'POST', data);
+    if (!confirm(`Stage ${data.allow ? 'ALLOW' : 'REMOVE'} ${ruleName(data)} in zone ${data.zone} on ${hostLabel(host)}?\nA remote rollback timer will be started before the runtime rule is changed.`)) return;
+    const result = await api(`/api/v1/hosts/${host}/changes/${data.service ? 'service' : 'firewall'}`, 'POST', data);
     flash(`Change staged. ${result.confirmation_note}.\nConfirm before ${new Date(result.expires_at * 1000).toLocaleString()} or it will roll back.`);
     await loadZone(host);
   } catch (error) { flash(error.message, true); }
@@ -228,8 +244,13 @@ $('inspect-host').addEventListener('click', () => {
 });
 $('firewall-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  stageFirewall({zone: $('fw-zone').value, port: Number($('fw-port').value),
-                 protocol: $('fw-protocol').value, allow: $('fw-allow').value === 'true'});
+  const source = $('fw-source').value.trim();
+  stageFirewall({zone: $('fw-zone').value, port: Number($('fw-port').value), protocol: $('fw-protocol').value,
+                 ...(source ? {source} : {}), allow: true});
+});
+$('service-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  stageFirewall({zone: $('fw-zone').value, service: $('fw-service').value.trim(), allow: true});
 });
 $('fw-zone').addEventListener('change', () => {
   if (!$('fw-zone').dataset.host) return;
@@ -237,7 +258,7 @@ $('fw-zone').addEventListener('change', () => {
 });
 $('firewall-host').addEventListener('change', () => {
   if ($('firewall-host').value) inspectHost(Number($('firewall-host').value));
-  else { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see its open ports.'); }
+  else { $('host-summary').textContent = 'No host loaded.'; clearZone('Load a host to see what it allows.'); }
 });
 $('load-booleans').addEventListener('click', async () => {
   try {

@@ -24,8 +24,8 @@ ssh = SSH(settings, host)
 
 
 def ports():
-    reply = call(ssh, "zone", "public")
-    return reply["runtime_ports"].split(), reply["permanent_ports"].split()
+    reply = call(ssh, "zone", "public")["ports"]
+    return reply["runtime"], reply["permanent"]
 
 
 def expect(ok, message):
@@ -75,6 +75,36 @@ def changes():
     expect(verify_change(db, host, ssh, op)["status"] == "reverted_verified", "rollback verified from host record")
 
 
+def rules():
+    """Services and source-restricted ports share the port code path; check firewalld accepts them."""
+    source = {"zone": "public", "port": 5432, "protocol": "tcp", "source": "10.0.0.0/8"}
+    source6 = {**source, "source": "fd00::/8"}
+    service = {"zone": "public", "service": "https"}
+    for kind, target, entry in (("firewall_service", service, "https"),
+                                ("firewall_source_port", source, 'address="10.0.0.0/8"'),
+                                ("firewall_source_port", source6, 'address="fd00::/8"')):
+        def listed():
+            reply = call(ssh, "zone", "public")
+            lists = reply["services"] if kind == "firewall_service" else reply["rich_rules"]
+            return [any(entry in item for item in lists[key]) for key in ("runtime", "permanent")]
+
+        def change(desired, seconds=60):
+            return stage_change(db, host, ssh, kind=kind, target=target, desired=desired, seconds=seconds)["id"]
+
+        op = change(True, 10)
+        expect(listed() == [True, False], f"{entry}: staged rule is runtime-only")
+        time.sleep(16)
+        expect(listed() == [False, False], f"{entry}: host timer rolled it back")
+        verify_change(db, host, ssh, op)
+        confirm_change(db, host, ssh, change(True))
+        expect(listed() == [True, True], f"{entry}: confirmed rule is permanent")
+        confirm_change(db, host, ssh, change(False))
+        expect(listed() == [False, False], f"{entry}: rule removed")
+    expect(refused(lambda: stage_change(db, host, ssh, kind="firewall_service", desired=False, seconds=60,
+                                        target={"zone": "public", "service": "ssh"}), ChangeError),
+           "removing the ssh service is refused")
+
+
 BOOLEAN = "httpd_can_network_connect"
 
 
@@ -119,6 +149,8 @@ def recovered():
 command = sys.argv[1]
 if command == "changes":
     changes()
+elif command == "rules":
+    rules()
 elif command == "selinux":
     selinux()
 elif command == "recovered":

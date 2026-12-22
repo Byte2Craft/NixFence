@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS login_failures (
 CREATE TABLE IF NOT EXISTS operations (
     id TEXT PRIMARY KEY,
     host_id INTEGER NOT NULL REFERENCES hosts(id),
-    kind TEXT NOT NULL CHECK (kind IN ('firewall_port', 'selinux_boolean')),
+    kind TEXT NOT NULL,
     target TEXT NOT NULL,
     desired TEXT NOT NULL,
     before_runtime INTEGER NOT NULL,
@@ -54,13 +54,41 @@ CREATE INDEX IF NOT EXISTS operations_host_status ON operations(host_id, status)
 """
 
 
+SCHEMA_VERSION = 1
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
+            self._upgrade(db)
             db.executescript(SCHEMA)
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             db.execute("PRAGMA journal_mode=WAL")
+
+    def _upgrade(self, db: sqlite3.Connection) -> None:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError("The database was created by a newer NixFence version")
+        existing = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operations'").fetchone()
+        if version == SCHEMA_VERSION or not existing:
+            return
+        backup = sqlite3.connect(f"{self.path}.v{version}.bak")
+        with backup:
+            db.backup(backup)
+        backup.close()
+        # 0 -> 1: operations no longer limit "kind" to the two kinds the first betas knew.
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ALTER TABLE operations RENAME TO operations_old")
+        db.execute("DROP INDEX IF EXISTS operations_host_status")
+        table = next(part for part in SCHEMA.split(";") if "TABLE IF NOT EXISTS operations" in part)
+        db.execute(table)
+        columns = ("id,host_id,kind,target,desired,before_runtime,before_permanent,"
+                   "status,expires_at,created_at,detail")
+        db.execute(f"INSERT INTO operations ({columns}) SELECT {columns} FROM operations_old")
+        db.execute("DROP TABLE operations_old")
+        db.commit()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Action required:** run `host/install.sh` again on each host. The panel rejects older helpers until then; rollbacks already scheduled on a host keep working.
+- Allow and remove firewalld services such as `https`.
+- Open a port only to a chosen IPv4 or IPv6 network.
+- The database is upgraded on first start. A copy of the old one is kept next to it as `nixfence.sqlite3.v0.bak`.
+- `GET /api/v1/hosts/{id}/firewall` returns lists of ports, services and rich rules instead of space-separated text.
+
 ## 0.2.0-beta.3 (not production validated)
 
 - **Action required:** managed hosts need the new host helper. Run `host/install.sh` on each host and remove the old, broader sudo rules. See `docs/HOST_PREPARATION.md`.

@@ -8,7 +8,8 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Real SSH connections using OpenSSH `StrictHostKeyChecking=yes` and a pinned known_hosts file.
 - Enrollment fails unless the host can be inspected (only Rocky/Alma/RHEL 9 with active firewalld).
 - Real firewalld zone and port inspection.
-- Real port add/remove to the runtime ruleset; confirmation commits one port to permanent rules.
+- Real add/remove of ports, firewalld services and source-restricted ports in the runtime ruleset; confirmation commits the same rule to the permanent configuration.
+- Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
 - Recovery of unconfirmed changes at boot.
 - Host helper as the only sudo right of the SSH user, with an installer (`host/install.sh`).
@@ -20,7 +21,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 ## Not yet provided
 
 - An independent security review of the host helper.
-- Firewall rich-rule / zone reconfiguration, nftables adapters, bulk deployments or host groups.
+- Other firewall rich rules, port ranges, zone reconfiguration, nftables adapters, bulk deployments or host groups.
 - Multi-user RBAC/SSO, approvals, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
 - Tests on RHEL 9 itself. Automated VM tests cover Rocky 9 and AlmaLinux 9.

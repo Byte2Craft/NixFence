@@ -21,7 +21,7 @@
 - **Supported target scope:** Rocky Linux 9 / AlmaLinux 9 / RHEL 9 with running firewalld, SELinux, systemd and the NixFence host helper.
 - **Constrained root access:** The SSH user may run one root-owned helper through sudo. It accepts a fixed set of validated operations, never commands, paths or scripts.
 - **Live read-only discovery:** Linux version, SELinux enforcement mode, active/default firewalld zones and real port/service state.
-- **Real firewall changes:** Add/remove one firewalld port allowance in the runtime ruleset; confirm to persist that same port, or revert.
+- **Real firewall changes:** Allow or remove one port, one firewalld service, or one port for a single source network in the runtime ruleset; confirm to persist it, or revert.
 - **Real SELinux boolean changes:** Read booleans and stage a runtime toggle; confirming also stores it across reboots, or revert.
 - **Independent host rollback timer:** The host records the original state and starts a systemd timer before a change is applied. A rollback that fails is retried. After a lost connection, "Check host" reads the real outcome from the host.
 - **Authentication and history:** Single-admin login, server-side sessions, HTTP-only cookies, CSRF, login throttling, SQLite audit records.
@@ -94,7 +94,7 @@ Do **not** publish a build which Docker Scout reports as vulnerable.
 - The SSH runner rejects unknown or changed host keys. Every target has to be explicitly enrolled and pass real inspections. Only OpenSSH key authentication is used.
 - Any staged change requires the remote systemd timer to become active. Changes are initially **runtime-only**, then made permanent explicitly on confirmation; no blanket `firewall-cmd --reload` is performed.
 - **Remaining risk:** sudo is limited to the host helper, but whoever controls NixFence or its SSH key can still open any firewalld port and toggle any SELinux boolean. An independent security review is required before production use.
-- Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, arbitrary firewall syntax, nftables adapter or HA yet.
+- Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, port ranges, arbitrary firewall syntax, nftables adapter or HA yet.
 - An unreachable host, malfunctioning systemd timer or crash can defeat rollback. Expired changes are labeled `needs_review`, never automatically declared safe.
 
 See the [full status](docs/STATUS.md), [architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).

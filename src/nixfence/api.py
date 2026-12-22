@@ -4,13 +4,14 @@ from __future__ import annotations
 import hashlib
 import secrets
 import time
+from ipaddress import ip_network
 from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
@@ -43,6 +44,19 @@ class FirewallChange(Strict):
     zone: str = Field(min_length=1, max_length=63)
     port: int = Field(ge=1, le=65535)
     protocol: Literal["tcp", "udp"] = "tcp"
+    source: str | None = Field(default=None, max_length=64)
+    allow: bool
+    rollback_seconds: int = Field(default=300, ge=120, le=900)
+
+    @field_validator("source")
+    @classmethod
+    def normalize_source(cls, value: str | None) -> str | None:
+        return None if value is None else str(ip_network(value.strip(), strict=False))
+
+
+class ServiceChange(Strict):
+    zone: str = Field(min_length=1, max_length=63)
+    service: str = Field(min_length=1, max_length=63)
     allow: bool
     rollback_seconds: int = Field(default=300, ge=120, le=900)
 
@@ -162,10 +176,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def about(_user: dict = Depends(session)):
         return {"product": "NixFence", "brand": "Byte2craft", "edition": "Community",
                 "version": __version__, "host_support": "Rocky/Alma/RHEL 9",
-                "capabilities": ["verified SSH discovery", "live firewalld port operations",
+                "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
                                  "audit trail", "offline policy analysis"],
-                "limitations": ["single-admin", "one port at a time",
+                "limitations": ["single-admin", "one change at a time",
                                 "no cross-distribution production validation yet"]}
 
     @app.get("/api/v1/hosts")
@@ -224,35 +238,35 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         h = load_host(host_id)
         try:
             reply = call(ssh_factory(h), "zone", zone)
-            return {key: reply[key] for key in ("zone", "runtime_ports", "permanent_ports", "runtime_services")}
+            return {key: reply[key] for key in ("zone", "ports", "services", "rich_rules")}
         except (ChangeError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
-    @app.post("/api/v1/hosts/{host_id}/changes/firewall")
-    def change_firewall(host_id: int, data: FirewallChange,
-                        _user: dict = Depends(write_session)):
+    def stage(host_id: int, kind: str, target: dict, desired: bool, seconds: int) -> dict:
         h = load_host(host_id)
         try:
-            return stage_change(db, h, ssh_factory(h), kind="firewall_port",
-                                target={"zone": data.zone, "port": data.port, "protocol": data.protocol},
-                                desired=data.allow, seconds=data.rollback_seconds)
+            return stage_change(db, h, ssh_factory(h), kind=kind, target=target, desired=desired, seconds=seconds)
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    @app.post("/api/v1/hosts/{host_id}/changes/firewall")
+    def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(write_session)):
+        target = {"zone": data.zone, "port": data.port, "protocol": data.protocol}
+        if data.source is None:
+            return stage(host_id, "firewall_port", target, data.allow, data.rollback_seconds)
+        return stage(host_id, "firewall_source_port", {**target, "source": data.source},
+                     data.allow, data.rollback_seconds)
+
+    @app.post("/api/v1/hosts/{host_id}/changes/service")
+    def change_service(host_id: int, data: ServiceChange, _user: dict = Depends(write_session)):
+        return stage(host_id, "firewall_service", {"zone": data.zone, "service": data.service},
+                     data.allow, data.rollback_seconds)
+
     @app.post("/api/v1/hosts/{host_id}/changes/selinux")
-    def change_selinux(host_id: int, data: SELinuxChange,
-                       _user: dict = Depends(write_session)):
-        h = load_host(host_id)
-        try:
-            return stage_change(db, h, ssh_factory(h), kind="selinux_boolean",
-                                target={"name": data.name}, desired=data.enabled,
-                                seconds=data.rollback_seconds)
-        except ChangeError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except RemoteError as exc:
-            raise HTTPException(502, str(exc)) from exc
+    def change_selinux(host_id: int, data: SELinuxChange, _user: dict = Depends(write_session)):
+        return stage(host_id, "selinux_boolean", {"name": data.name}, data.enabled, data.rollback_seconds)
 
     @app.get("/api/v1/operations")
     def operations(_user: dict = Depends(session)):
