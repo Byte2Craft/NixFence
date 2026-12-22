@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+UNRESOLVED = ("staging", "pending", "confirming", "reverting", "needs_review")
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS hosts (
@@ -92,12 +93,23 @@ class Database:
         self.execute("INSERT INTO audit (created_at, actor, action, host_id, detail) VALUES (?,?,?,?,?)",
                      (int(time.time()), "admin", action, host_id, json.dumps(detail or {}, sort_keys=True)))
 
+    def remove_host(self, host_id: int, *, force: bool = False) -> None:
+        """Forget a host and its operations. The audit trail is kept."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            active = db.execute(f"SELECT id FROM operations WHERE host_id=? AND status IN {UNRESOLVED}",
+                                (host_id,)).fetchone()
+            if active and not force:
+                raise ValueError(f"Host has an unresolved operation: {active['id']}")
+            db.execute("DELETE FROM operations WHERE host_id=?", (host_id,))
+            db.execute("DELETE FROM hosts WHERE id=?", (host_id,))
+
     def lock_host(self, host_id: int, record: dict) -> None:
         """Atomically prevent concurrent operations on one host."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute(
-                "SELECT id FROM operations WHERE host_id=? AND status IN ('staging','pending','confirming','reverting','needs_review')",
+                f"SELECT id FROM operations WHERE host_id=? AND status IN {UNRESOLVED}",
                 (host_id,),
             ).fetchone()
             if active:

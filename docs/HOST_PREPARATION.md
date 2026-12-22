@@ -16,6 +16,19 @@ NixFence reaches a host over SSH as a dedicated user whose only sudo right is th
 6. Confirm the container can reach SSH on the target VM; host access must be restricted by networking and SSH authorized keys.
 7. Test an allowed non-management port on a disposable VM. Confirm it and inspect runtime/permanent port state. Then test another port **without confirming**, disconnect SSH, and verify that the on-host timer reverts the port after the deadline.
 
+## Removing NixFence from a host
+
+Removing a host in the panel does not change the host. To uninstall, resolve open changes first, then run as root on the host:
+
+```bash
+rm -f /etc/sudoers.d/nixfence /usr/local/libexec/nixfence-helper
+systemctl disable nixfence-recover.service
+rm -f /etc/systemd/system/nixfence-recover.service
+systemctl daemon-reload
+userdel -r nixfence
+rm -rf /var/lib/nixfence
+```
+
 ## Linux container secret permissions
 
 The image runs as UID/GID `10001`. On Linux, the host directory and secret files must permit the *container group* to read the private key and password but must not be world-readable:
