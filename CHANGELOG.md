@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-beta.3 (not production validated)
 
 - **Action required:** managed hosts need the new host helper. Run `host/install.sh` on each host and remove the old, broader sudo rules. See `docs/HOST_PREPARATION.md`.
 - The SSH user can no longer run a shell or other tools as root; sudo is limited to `nixfence-helper`.
