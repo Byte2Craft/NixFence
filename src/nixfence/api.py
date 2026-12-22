@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import secrets
 import time
 from typing import Literal
@@ -19,8 +18,8 @@ from .config import Settings
 from .database import Database
 from .engine import analyze_policy
 from .models import FirewallPolicy, PolicyAnalysis
-from .remote import (ChangeError, RemoteError, confirm_change, expire_operations,
-                     inspect, revert_change, stage_change)
+from .remote import (ChangeError, RemoteError, call, confirm_change, expire_operations,
+                     inspect, revert_change, stage_change, verify_change)
 from .ssh import Host, SSH
 
 
@@ -205,28 +204,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def selinux_booleans(host_id: int, _user: dict = Depends(session)):
         h = load_host(host_id)
         try:
-            raw = ssh_factory(h).sudo("getsebool", "-a").stdout
-            items = []
-            for line in raw.splitlines():
-                match = re.fullmatch(r"([a-z][a-z0-9_]*)\s+-->\s+(on|off)", line.strip())
-                if match:
-                    items.append({"name": match.group(1), "enabled": match.group(2) == "on"})
-            return {"items": items, "persistent": False}
-        except RemoteError as exc:
+            items = call(ssh_factory(h), "booleans")["items"]
+            return {"items": [{"name": name, "enabled": items[name]} for name in sorted(items)],
+                    "persistent": False}
+        except (ChangeError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/v1/hosts/{host_id}/firewall")
     def firewall(host_id: int, zone: str, _user: dict = Depends(session)):
         h = load_host(host_id)
         try:
-            info = inspect(h, ssh_factory(h))
-            if zone not in info["zones"]:
-                raise ChangeError("Unknown zone")
-            ssh = ssh_factory(h)
-            return {"zone": zone,
-                    "runtime_ports": ssh.sudo("firewall-cmd", f"--zone={zone}", "--list-ports").stdout,
-                    "permanent_ports": ssh.sudo("firewall-cmd", "--permanent", f"--zone={zone}", "--list-ports").stdout,
-                    "runtime_services": ssh.sudo("firewall-cmd", f"--zone={zone}", "--list-services").stdout}
+            reply = call(ssh_factory(h), "zone", zone)
+            return {key: reply[key] for key in ("zone", "runtime_ports", "permanent_ports", "runtime_services")}
         except (ChangeError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
@@ -262,31 +251,29 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {"items": db.rows("SELECT * FROM operations ORDER BY created_at DESC LIMIT 100"),
                 "warning": "Expired host timers must be inspected to verify actual rollback"}
 
-    @app.post("/api/v1/operations/{operation_id}/confirm")
-    def confirm(operation_id: str, _user: dict = Depends(write_session)):
+    def on_operation(action, operation_id: str) -> dict:
         row = db.one("SELECT host_id FROM operations WHERE id=?", (operation_id,))
         if not row:
             raise HTTPException(404, "Operation not found")
         h = load_host(row["host_id"])
         try:
-            return confirm_change(db, h, ssh_factory(h), operation_id)
+            return action(db, h, ssh_factory(h), operation_id)
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except RemoteError as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    @app.post("/api/v1/operations/{operation_id}/confirm")
+    def confirm(operation_id: str, _user: dict = Depends(write_session)):
+        return on_operation(confirm_change, operation_id)
+
     @app.post("/api/v1/operations/{operation_id}/revert")
     def revert(operation_id: str, _user: dict = Depends(write_session)):
-        row = db.one("SELECT host_id FROM operations WHERE id=?", (operation_id,))
-        if not row:
-            raise HTTPException(404, "Operation not found")
-        h = load_host(row["host_id"])
-        try:
-            return revert_change(db, h, ssh_factory(h), operation_id)
-        except ChangeError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except RemoteError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        return on_operation(revert_change, operation_id)
+
+    @app.post("/api/v1/operations/{operation_id}/verify")
+    def verify(operation_id: str, _user: dict = Depends(write_session)):
+        return on_operation(verify_change, operation_id)
 
     @app.get("/api/v1/audit")
     def audit(_user: dict = Depends(session)):

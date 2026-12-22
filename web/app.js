@@ -67,8 +67,9 @@ async function reload() {
     cell(tr, op.status); cell(tr, new Date(op.expires_at * 1000).toLocaleString());
     const td = document.createElement('td');
     if (op.status === 'pending') td.append(button('Confirm', () => operationAction(op.id, 'confirm'), 'primary'));
-    if (['pending', 'needs_review', 'confirming', 'reverting'].includes(op.status)) {
-      td.append(button('Revert / verify', () => operationAction(op.id, 'revert')));
+    if (['pending', 'needs_review', 'confirming', 'reverting', 'staging'].includes(op.status)) {
+      td.append(button('Revert', () => operationAction(op.id, 'revert')));
+      if (op.status !== 'pending') td.append(button('Check host', () => operationAction(op.id, 'verify')));
     }
     tr.appendChild(td); orows.appendChild(tr);
   }
@@ -99,10 +100,10 @@ async function inspectHost(id) {
 async function operationAction(id, action) {
   const op = operations.find(o => o.id === id);
   const label = op ? `${hostLabel(op.host_id)} / ${op.kind}` : id;
-  if (!confirm(`Are you sure you want to ${action} ${label}?`)) return;
+  if (action !== 'verify' && !confirm(`Are you sure you want to ${action} ${label}?`)) return;
   try {
     const result = await api(`/api/v1/operations/${id}/${action}`, 'POST');
-    flash(`${action}: ${result.status}${result.persistent === false ? ' (runtime only)' : ''}`);
+    flash(`${action}: ${result.status}`);
     await reload();
   } catch (error) { flash(error.message, true); await reload(); }
 }

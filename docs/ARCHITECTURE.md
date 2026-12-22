@@ -9,21 +9,23 @@ Browser (loopback-only) -> FastAPI (cookie auth + CSRF)
                                          |
                                          v
                                 Rocky / Alma / RHEL 9
-                                sudo firewalld / SELinux
+                                sudo nixfence-helper only
+                                firewalld / SELinux
                                 systemd-run rollback timer
 ```
 
-The SSH backend has **no arbitrary command execution endpoint**. Host management is limited to inspected firewalld ports and SELinux runtime booleans. Remote execution nevertheless relies on a privileged SSH user and broadly capable sudo commands, which must be tightened using a dedicated host-side helper in a later release.
+The SSH backend has **no arbitrary command execution endpoint**. The SSH user's only sudo right is `/usr/local/libexec/nixfence-helper`, a root-owned Python program with a fixed list of operations: inspect, list booleans, show a zone, stage a port or boolean, confirm, revert and status. It validates every argument itself and does not trust the control plane.
 
-## Staged firewalld operation
+## Staged operation
 
-1. Verify remote host identity, OS family, active firewalld, zone and both runtime/permanent port states.
-2. Atomically reserve the host for one change.
-3. Place a root-readable-only rollback script in `/run/nixfence`, and schedule a transient systemd timer.
-4. Confirm the timer is `active`. Only then apply the requested runtime port change.
-5. Verify runtime state and ask the administrator to confirm or revert.
-6. On confirmation, verify timer again; apply the permanent port rule; verify runtime/permanent and cancel the timer.
-7. If the SSH session is lost, the host timer attempts to restore original runtime and permanent port states. The control plane marks expired operations `needs_review`, not `reverted`.
+1. The control plane reserves the host in its database and sends one `stage` request.
+2. The helper takes a host-wide lock, refuses a second pending change, and refuses to remove a TCP port sshd is configured for.
+3. It saves the original runtime and permanent state in `/var/lib/nixfence` (root only), then starts a systemd timer that runs `nixfence-helper rollback <id>`.
+4. Only when the timer is active does it apply the runtime change and verify it. If that fails, it restores the original state immediately.
+5. On confirmation it checks the timer and runtime state, writes the permanent port rule, verifies it, and saves the record as `confirmed`. That save is the decision: a rollback that was waiting for the lock sees it and does nothing.
+6. Without confirmation the timer restores and verifies both runtime and permanent state. A failed rollback is retried every 15 seconds.
+
+The host record is authoritative. When a reply is lost or a deadline passes, the control plane marks the operation `needs_review` and never assumes an outcome; "Check host" resolves it from the record.
 
 No `firewall-cmd --reload` is used; this avoids resetting unrelated transient firewalld rules.
 

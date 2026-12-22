@@ -1,0 +1,387 @@
+#!/usr/bin/python3 -I
+"""NixFence host helper: the only program the NixFence SSH user may run as root.
+
+It accepts a fixed set of operations with validated arguments, never a command,
+path or script supplied by the caller. State is kept in a root-only directory, so
+the control plane cannot influence what a rollback does after it was scheduled.
+
+Exit codes: 0 done, 2 refused (nothing to do or not allowed), 1 failed.
+Runs on the Python 3.9 shipped with Rocky/Alma/RHEL 9; standard library only.
+"""
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+VERSION = "1.0"
+PROTOCOL = 1
+SELF = "/usr/local/libexec/nixfence-helper"
+STATE_DIR = "/var/lib/nixfence"
+KEEP_SECONDS = 30 * 86400
+
+OP_ID = re.compile(r"[0-9a-f]{32}")
+ZONE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}")
+BOOLEAN = re.compile(r"[a-z][a-z0-9_]{0,127}")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+
+
+class Refused(Exception):
+    """The request is invalid or not allowed; nothing was changed."""
+
+
+class Failed(Exception):
+    """A host command failed or its result could not be verified."""
+
+
+def run(*args, ok=(0,)):
+    try:
+        res = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, universal_newlines=True, timeout=20, env=ENV)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Failed("%s did not run: %s" % (args[0], type(exc).__name__))
+    if ok is not None and res.returncode not in ok:
+        message = (res.stderr.strip() or res.stdout.strip())[-300:]
+        raise Failed("%s failed (exit %d): %s" % (args[0], res.returncode, message))
+    return res.returncode, res.stdout.strip()
+
+
+@contextlib.contextmanager
+def lock():
+    """Serialize every state change, including the rollback started by systemd."""
+    import fcntl
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(os.path.join(STATE_DIR, "lock"), "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+# --- validated input -------------------------------------------------------
+
+def match(pattern, value, label):
+    if not pattern.fullmatch(value):
+        raise Refused("Invalid %s" % label)
+    return value
+
+
+def on_off(value):
+    if value not in ("on", "off"):
+        raise Refused("State must be on or off")
+    return value == "on"
+
+
+def port_spec(port, protocol):
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535 or protocol not in ("tcp", "udp"):
+        raise Refused("Invalid port or protocol")
+    return "%s/%s" % (port, protocol)
+
+
+def rollback_seconds(value):
+    if not re.fullmatch(r"[0-9]{1,4}", value) or not 10 <= int(value) <= 900:
+        raise Refused("Rollback timeout must be between 10 and 900 seconds")
+    return int(value)
+
+
+# --- host state ------------------------------------------------------------
+
+def zones():
+    return run("firewall-cmd", "--get-zones")[1].split()
+
+
+def known_zone(zone):
+    if match(ZONE, zone, "zone") not in zones():
+        raise Refused("Unknown firewalld zone")
+    return zone
+
+
+def port_state(zone, spec, permanent):
+    args = ["firewall-cmd"] + (["--permanent"] if permanent else [])
+    _, out = run(*args, "--zone=" + zone, "--query-port=" + spec, ok=(0, 1))
+    if out not in ("yes", "no"):
+        raise Failed("firewalld port query was not understood")
+    return out == "yes"
+
+
+def set_port(zone, spec, enabled, permanent):
+    args = ["firewall-cmd"] + (["--permanent"] if permanent else [])
+    run(*args, "--zone=" + zone, "--%s-port=%s" % ("add" if enabled else "remove", spec))
+
+
+def booleans():
+    items = {}
+    for line in run("getsebool", "-a")[1].splitlines():
+        found = re.fullmatch(r"([a-z][a-z0-9_]*)\s+-->\s+(on|off)", line.strip())
+        if found:
+            items[found.group(1)] = found.group(2) == "on"
+    return items
+
+
+def boolean_state(name):
+    items = booleans()
+    if name not in items:
+        raise Refused("Unknown SELinux boolean")
+    return items[name]
+
+
+def ssh_ports():
+    """Ports sshd is configured for. 22 is protected as well if sshd cannot be read."""
+    try:
+        out = run("sshd", "-T")[1]
+    except Failed:
+        return {"22"}
+    return set(re.findall(r"(?m)^port ([0-9]+)$", out)) or {"22"}
+
+
+def current(target):
+    """Return [runtime, permanent]; permanent is None for SELinux booleans."""
+    if target["kind"] == "firewall_port":
+        return [port_state(target["zone"], target["spec"], False),
+                port_state(target["zone"], target["spec"], True)]
+    return [boolean_state(target["name"]), None]
+
+
+def set_runtime(target, enabled):
+    if target["kind"] == "firewall_port":
+        set_port(target["zone"], target["spec"], enabled, False)
+    else:
+        run("setsebool", target["name"], "on" if enabled else "off")
+
+
+# --- durable operation records ---------------------------------------------
+
+def record_path(op_id):
+    return os.path.join(STATE_DIR, "op-%s.json" % match(OP_ID, op_id, "operation id"))
+
+
+def load(op_id):
+    try:
+        with open(record_path(op_id), encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+
+
+def save(op):
+    """Atomic replace: a record is always either the old or the new decision."""
+    path = record_path(op["id"])
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(op, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(path + ".tmp", path)
+
+
+def records():
+    for name in sorted(os.listdir(STATE_DIR)):
+        found = re.fullmatch(r"op-([0-9a-f]{32})\.json", name)
+        if found:
+            yield load(found.group(1))
+
+
+def unit(op_id):
+    return "nixfence-rb-" + op_id
+
+
+def timer_active(op_id):
+    return run("systemctl", "is-active", unit(op_id) + ".timer", ok=None)[1] == "active"
+
+
+def stop_timer(op_id):
+    # Best effort: once the record is decided, a timer that still fires does nothing.
+    try:
+        run("systemctl", "stop", unit(op_id) + ".timer", ok=None)
+    except Failed:
+        pass
+
+
+def restore(op):
+    """Put the recorded original state back and verify it. Safe to repeat."""
+    target, before = op["target"], op["before"]
+    now = current(target)
+    if before[1] is not None and now[1] != before[1]:
+        set_port(target["zone"], target["spec"], before[1], True)
+    if now[0] != before[0]:
+        set_runtime(target, before[0])
+    if current(target) != before:
+        raise Failed("Restored state did not match the original")
+    op["state"] = "reverted"
+    save(op)
+
+
+def describe(op):
+    return {"id": op["id"], "state": op["state"], "current": current(op["target"]),
+            "before": op["before"], "timer_active": timer_active(op["id"]),
+            "remaining": max(0, int(op["deadline"] - time.time()))}
+
+
+# --- commands --------------------------------------------------------------
+
+def cmd_inspect():
+    release = {}
+    with open("/etc/os-release", encoding="utf-8") as handle:
+        for line in handle:
+            key, sep, value = line.strip().partition("=")
+            if sep:
+                release[key] = value.strip("\"'")
+    info = {"os": {"name": release.get("PRETTY_NAME", "Linux"), "id": release.get("ID", ""),
+                   "version": release.get("VERSION_ID", "")},
+            "firewalld": run("firewall-cmd", "--state", ok=None)[1] or "not running",
+            "helper_version": VERSION}
+    try:
+        info["selinux"] = run("getenforce")[1]
+    except Failed:
+        info["selinux"] = "Unknown"
+    if info["firewalld"] == "running":
+        default = run("firewall-cmd", "--get-default-zone")[1]
+        info.update(default_zone=default, zones=zones(),
+                    active_zones=run("firewall-cmd", "--get-active-zones")[1],
+                    zone_details=run("firewall-cmd", "--zone=" + default, "--list-all")[1])
+    return info
+
+
+def cmd_booleans():
+    return {"items": booleans()}
+
+
+def cmd_zone(zone):
+    known_zone(zone)
+    return {"zone": zone,
+            "runtime_ports": run("firewall-cmd", "--zone=" + zone, "--list-ports")[1],
+            "permanent_ports": run("firewall-cmd", "--permanent", "--zone=" + zone, "--list-ports")[1],
+            "runtime_services": run("firewall-cmd", "--zone=" + zone, "--list-services")[1]}
+
+
+def stage(op_id, seconds, target, desired):
+    match(OP_ID, op_id, "operation id")
+    seconds = rollback_seconds(seconds)
+    with lock():
+        if load(op_id):
+            raise Refused("Operation id was already used")
+        for old in records():
+            if old["state"] == "pending":
+                raise Refused("Host has an unresolved operation: " + old["id"])
+            if old["deadline"] < time.time() - KEEP_SECONDS:
+                os.unlink(record_path(old["id"]))
+        if target["kind"] == "firewall_port":
+            known_zone(target["zone"])
+            port, protocol = target["spec"].split("/")
+            if not desired and protocol == "tcp" and port in ssh_ports():
+                raise Refused("Removing the SSH management port is blocked")
+        before = current(target)
+        if all(state in (desired, None) for state in before):
+            raise Refused("Host already has the requested state")
+        op = {"id": op_id, "target": target, "desired": desired, "before": before,
+              "state": "pending", "deadline": time.time() + seconds}
+        save(op)
+        try:
+            # A failing rollback (for example while firewalld restarts) is retried.
+            run("systemd-run", "--unit=" + unit(op_id), "--on-active=%ds" % seconds,
+                "--timer-property=AccuracySec=1s", "--property=Restart=on-failure",
+                "--property=RestartSec=15s", "--collect", SELF, "rollback", op_id)
+            if not timer_active(op_id):
+                raise Failed("Host-side rollback timer did not become active")
+            set_runtime(target, desired)
+            if current(target)[0] != desired:
+                raise Failed("Runtime did not match the requested state")
+        except Failed as exc:
+            # If this raises too, the record stays pending and the timer keeps retrying.
+            restore(op)
+            stop_timer(op_id)
+            raise Failed("%s; original state restored" % exc)
+        return describe(op)
+
+
+def cmd_stage_port(op_id, seconds, zone, port, protocol, state):
+    target = {"kind": "firewall_port", "zone": match(ZONE, zone, "zone"), "spec": port_spec(port, protocol)}
+    return stage(op_id, seconds, target, on_off(state))
+
+
+def cmd_stage_boolean(op_id, seconds, name, state):
+    target = {"kind": "selinux_boolean", "name": match(BOOLEAN, name, "SELinux boolean name")}
+    return stage(op_id, seconds, target, on_off(state))
+
+
+def existing(op_id):
+    op = load(op_id)
+    if op is None:
+        raise Refused("Operation is not known on this host")
+    return op
+
+
+def cmd_confirm(op_id):
+    with lock():
+        op = existing(op_id)
+        if op["state"] == "confirmed":
+            return describe(op)
+        if op["state"] != "pending":
+            raise Refused("Operation was already rolled back")
+        if not timer_active(op_id):
+            raise Refused("Rollback timer is not active; cannot safely confirm")
+        target, desired = op["target"], op["desired"]
+        if current(target)[0] != desired:
+            raise Refused("Current runtime no longer matches the staged state")
+        if target["kind"] == "firewall_port":
+            set_port(target["zone"], target["spec"], desired, True)
+            if current(target) != [desired, desired]:
+                raise Failed("Permanent firewall state could not be verified; rollback stays scheduled")
+        # Saving the record is the decision. A rollback waiting for the lock sees it and exits.
+        op["state"] = "confirmed"
+        save(op)
+        stop_timer(op_id)
+        return describe(op)
+
+
+def cmd_revert(op_id):
+    with lock():
+        op = existing(op_id)
+        if op["state"] == "confirmed":
+            raise Refused("Operation was already confirmed")
+        if op["state"] == "pending":
+            restore(op)
+            stop_timer(op_id)
+        return describe(op)
+
+
+def cmd_rollback(op_id):
+    """Started by the systemd timer."""
+    with lock():
+        op = load(op_id)
+        if op and op["state"] == "pending":
+            restore(op)
+        return {"id": op_id, "state": op["state"] if op else "unknown"}
+
+
+def cmd_status(op_id):
+    with lock():
+        op = load(op_id)
+        return describe(op) if op else {"id": op_id, "state": "unknown"}
+
+
+COMMANDS = {
+    "inspect": (cmd_inspect, 0), "booleans": (cmd_booleans, 0), "zone": (cmd_zone, 1),
+    "stage-port": (cmd_stage_port, 6), "stage-boolean": (cmd_stage_boolean, 4),
+    "confirm": (cmd_confirm, 1), "revert": (cmd_revert, 1),
+    "rollback": (cmd_rollback, 1), "status": (cmd_status, 1),
+}
+
+
+def main(argv):
+    try:
+        command, count = COMMANDS.get(argv[0] if argv else "", (None, 0))
+        if command is None or len(argv) - 1 != count:
+            raise Refused("Unknown command or wrong number of arguments")
+        result, code = dict(command(*argv[1:]), ok=True), 0
+    except Refused as exc:
+        result, code = {"ok": False, "error": str(exc)}, 2
+    except (Failed, OSError, ValueError) as exc:
+        result, code = {"ok": False, "error": str(exc)[:500]}, 1
+    print(json.dumps(dict(result, protocol=PROTOCOL), sort_keys=True))
+    return code
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(main(sys.argv[1:]))

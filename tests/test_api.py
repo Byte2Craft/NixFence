@@ -34,12 +34,12 @@ def test_real_enrollment_and_inspection(enrolled):
     assert inspect["firewalld"] == "running"
     assert inspect["os"]["id"] == "rocky"
     assert inspect["selinux"] == "Enforcing"
-    assert any(op[0] == "run" and op[1][0] == "cat" for op in fake.calls)
+    assert {request[1] for request in fake.requests} == {"inspect"}
 
 
 def test_reject_unsupported_distro(authenticated):
     client, _db, fake, headers = authenticated
-    fake.os_release = 'ID="ubuntu"\nVERSION_ID="24.04"'
+    fake.os = {"id": "ubuntu", "version": "24.04", "name": "Ubuntu"}
     out = client.post("/api/v1/hosts", headers=headers, json={"name": "web", "address": "192.0.2.2",
                                                                  "ssh_user": "nixfence"})
     assert out.status_code == 400
@@ -61,19 +61,20 @@ def test_firewall_stage_and_confirm(enrolled):
     out = client.post(f"/api/v1/hosts/{host_id}/changes/firewall", headers=headers, json=payload)
     assert out.status_code == 200, out.text
     operation_id = out.json()["id"]
-    assert fake.runtime[("public", "8443/tcp")] is True
-    assert fake.permanent.get(("public", "8443/tcp"), False) is False
-    assert fake.timer
+    assert fake.ports == {False: {"8443/tcp"}, True: set()}
+    assert fake.timers
     # The watchdog was scheduled before applying any firewall state.
-    timer_index = next(i for i, c in enumerate(fake.calls) if c[1][0] == "systemd-run")
-    add_index = next(i for i, c in enumerate(fake.calls) if c[1][0] == "firewall-cmd"
-                     and "--add-port=8443/tcp" in c[1])
+    timer_index = next(i for i, c in enumerate(fake.calls) if c[0] == "systemd-run")
+    add_index = next(i for i, c in enumerate(fake.calls) if "--add-port=8443/tcp" in c)
     assert timer_index < add_index
     complete = client.post(f"/api/v1/operations/{operation_id}/confirm", headers=headers)
     assert complete.status_code == 200, complete.text
     assert complete.json()["status"] == "confirmed"
-    assert fake.permanent[("public", "8443/tcp")] is True
-    assert not fake.timer
+    assert fake.ports[True] == {"8443/tcp"}
+    assert not fake.timers
+    # A rollback that was already queued must not undo a confirmed change.
+    assert fake.fire_timer(operation_id) == 0
+    assert fake.ports == {False: {"8443/tcp"}, True: {"8443/tcp"}}
     assert client.get("/api/v1/audit").json()["items"]
 
 
@@ -86,18 +87,21 @@ def test_firewall_revert(enrolled):
     out = client.post(f"/api/v1/operations/{operation_id}/revert", headers=headers)
     assert out.status_code == 200, out.text
     assert out.json()["status"] == "reverted_verified"
-    assert fake.runtime.get(("public", "443/tcp"), False) is False
-    assert not fake.timer
+    assert fake.ports[False] == set()
+    assert not fake.timers
 
 
 def test_untrusted_no_timer_means_no_live_modification(enrolled):
     client, db, fake, headers, host_id = enrolled
-    fake.timer_allowed = False
+    fake.fail = lambda args: args[0] == "systemd-run"
     out = client.post(f"/api/v1/hosts/{host_id}/changes/firewall", headers=headers,
                       json={"zone": "public", "port": 9999, "protocol": "tcp", "allow": True})
     assert out.status_code == 502
-    assert not fake.runtime.get(("public", "9999/tcp"), False)
-    assert db.one("SELECT status FROM operations")["status"] == "failed"
+    assert not any("--add-port=9999/tcp" in c for c in fake.calls)
+    op = db.one("SELECT id, status FROM operations")
+    assert op["status"] == "needs_review"
+    out = client.post(f"/api/v1/operations/{op['id']}/verify", headers=headers)
+    assert out.json()["status"] == "reverted_verified"
 
 
 def test_block_removal_of_ssh_management_port(enrolled):
@@ -105,7 +109,11 @@ def test_block_removal_of_ssh_management_port(enrolled):
     out = client.post(f"/api/v1/hosts/{host_id}/changes/firewall", headers=headers,
                       json={"zone": "public", "port": 22, "protocol": "tcp", "allow": False})
     assert out.status_code == 409
-    assert not any(c[1][0] == "systemd-run" for c in fake.calls)
+    # 2222 is not the enrolled port, but the host's own sshd listens on it.
+    out = client.post(f"/api/v1/hosts/{host_id}/changes/firewall", headers=headers,
+                      json={"zone": "public", "port": 2222, "protocol": "tcp", "allow": False})
+    assert out.status_code == 409
+    assert not any(c[0] == "systemd-run" for c in fake.calls)
 
 
 def test_reject_duplicate_concurrent_host_operation(enrolled):
@@ -130,8 +138,8 @@ def test_selinux_runtime_toggle_is_not_persistent(enrolled):
     out = client.post(f"/api/v1/operations/{opid}/confirm", headers=headers)
     assert out.status_code == 200, out.text
     assert out.json() == {"id": opid, "status": "confirmed_runtime_only", "persistent": False}
-    assert not fake.timer
-    assert not any("-P" in c[1] for c in fake.calls)
+    assert not fake.timers
+    assert not any("-P" in c for c in fake.calls)
 
 
 def test_policy_analysis_requires_session_and_csrf(authenticated):

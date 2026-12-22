@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Action required:** managed hosts need the new host helper. Run `host/install.sh` on each host and remove the old, broader sudo rules. See `docs/HOST_PREPARATION.md`.
+- The SSH user can no longer run a shell or other tools as root; sudo is limited to `nixfence-helper`.
+- The host keeps the authoritative operation record, retries failed rollbacks and refuses to remove any port sshd is configured for.
+- "Check host" resolves an operation after a lost connection or an expired deadline.
+- Integration tests run the container image against real systemd and firewalld on Rocky 9 and AlmaLinux 9.
+
 ## 0.2.0-beta.2 - Image security refresh (not production validated)
 
 - Move the container runtime to current Alpine 3.24 with upgraded OS packages.

@@ -1,4 +1,4 @@
-.PHONY: run test lint compose-up compose-down
+.PHONY: run test integration lint compose-up compose-down
 
 run:
 	NIXFENCE_DB=$(CURDIR)/data/nixfence.sqlite3 \
@@ -11,8 +11,11 @@ run:
 test:
 	PYTHONPATH=src pytest -q
 
+integration:
+	bash tests/integration/run.sh
+
 lint:
-	ruff check src tests
+	ruff check src tests host/nixfence-helper
 
 compose-up:
 	docker compose -f compose.yaml -f compose.build.yaml up -d --build

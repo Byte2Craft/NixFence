@@ -58,6 +58,6 @@ docker compose up -d --no-build
 - Alpine uses musl rather than glibc; the image needs an actual Docker runtime test.
 - The OpenSSH package `openssh-client-default` intentionally omits Kerberos/GSSAPI.
 - Build-stage pip and build tooling are not shipped in the runtime environment.
-- The app's broad remote sudo prerequisites still need least-privilege redesign and
+- The host helper limits remote sudo rights but still needs an independent review and
   independent testing. A zero-CVE image does **not** make that safe for production.
 - New CVEs can appear after a tag is published; rebuild, rescan and publish a new tag.
