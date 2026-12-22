@@ -192,7 +192,6 @@ def stage_change(db: Database, host: Host, ssh: SSH, *, kind: str, target: dict,
         timer_verified = True
         db.execute("UPDATE operations SET status='pending' WHERE id=?", (operation_id,))
         ssh.sudo(*command)
-        new_state = _operation_state(db=db, ssh=ssh, op=record) if False else None
         # Only validate runtime here; permanent is intentionally untouched until confirmation.
         current = (_firewall_query(ssh, target["zone"], f"{target['port']}/{target['protocol']}", False)
                    if kind == "firewall_port" else _bool_query(ssh, target["name"]))
