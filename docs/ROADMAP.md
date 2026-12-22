@@ -18,7 +18,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Port ranges, including a safe rollback when ranges overlap
 - [x] Panel login that supports changing the password
 
-## 0.4 — Know what changed
+## 0.4 — Know what changed (0.4.0-beta.1)
 
 - [x] Saved snapshots of each host's firewall and SELinux state
 - [x] Drift warnings when a host was changed outside NixFence

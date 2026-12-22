@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.1 (not production validated)
 
 - **Action required:** run `host/install.sh` again on each host. Everything else keeps working with the 0.3 helper, but enrolling hosts and finding outside changes need the new one.
 - The panel shows firewall and SELinux changes that were made on a host outside NixFence. They stay visible until an administrator accepts them.

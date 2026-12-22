@@ -8,7 +8,7 @@
 
 [Product page](https://byte2craft.com/nixfence/) · [Quickstart](docs/QUICKSTART.md) · [Host preparation](docs/HOST_PREPARATION.md) · [Security limitations](docs/STATUS.md) · [Docker Hub publishing](docs/DOCKERHUB.md)
 
-**v0.3.0-beta.1 / Community Early Access** · **Apache-2.0** · **Self-hosted**
+**v0.4.0-beta.1 / Community Early Access** · **Apache-2.0** · **Self-hosted**
 
 </div>
 
@@ -37,7 +37,7 @@ host rollback on disposable Rocky/Alma/RHEL 9 VMs.
 1. Download the release that matches the image (the host helper on `main` may be newer) and generate credentials:
 
 ```bash
-git clone --branch v0.3.0-beta.1 https://github.com/Byte2Craft/NixFence.git
+git clone --branch v0.4.0-beta.1 https://github.com/Byte2Craft/NixFence.git
 cd NixFence
 python scripts/bootstrap.py
 ```
@@ -51,7 +51,7 @@ Protect the generated admin password and private SSH key; do not commit `secrets
 3. Pull the verified image and launch the supplied Docker Compose configuration:
 
 ```bash
-docker pull byte2craft/nixfence-community:0.3.0-beta.1
+docker pull byte2craft/nixfence-community:0.4.0-beta.1
 docker compose up -d --no-build
 ```
 
