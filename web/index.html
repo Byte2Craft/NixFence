@@ -55,6 +55,8 @@
         <div class="form-row"><label>Zone <select id="fw-zone"><option>public</option></select></label></div>
         <button type="button" class="secondary" id="inspect-host">Load firewall state</button>
         <p id="host-summary" class="muted">No host loaded.</p>
+        <div id="drift" class="drift" hidden><strong id="drift-title"></strong><ul id="drift-list"></ul>
+          <button type="button" class="secondary" id="drift-accept">Accept as expected state</button></div>
         <div class="host-table"><table><thead><tr><th>Rule</th><th>Now</th><th>After reboot</th><th>Actions</th></tr></thead><tbody id="port-rows"><tr><td colspan="4" class="muted">Load a host to see what it allows.</td></tr></tbody></table></div>
         <div class="fields"><label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label></div>
         <form id="firewall-form" class="fields"><h3>Open a port</h3><div class="form-row"><label>Port or range <input id="fw-port" pattern="\s*\d{1,5}\s*(-\s*\d{1,5}\s*)?" placeholder="8443 or 8000-8010" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>

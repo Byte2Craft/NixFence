@@ -83,10 +83,20 @@ root bash install.sh key.pub
     docker exec -i "$app" sh -c 'cat > /data/known_hosts'
 docker exec -i "$app" sh -c 'cat > /data/check.py' < tests/integration/check.py
 
+check save-state
 check changes
 check rules
 check ranges
 check selinux
+check drift
+echo "== changes made outside NixFence"
+root firewall-cmd -q --permanent --zone=public --add-port=9999/udp
+root setsebool httpd_can_network_connect_db on
+check drift 'permanent/public/ports +9999/udp' 'selinux/runtime/httpd_can_network_connect_db +on' \
+    'selinux/runtime/httpd_can_network_connect_db -off'
+root firewall-cmd -q --permanent --zone=public --remove-port=9999/udp
+root setsebool httpd_can_network_connect_db off
+check drift
 echo "== power loss halfway through confirming a port"
 check stage 9443 600
 root firewall-cmd -q --permanent --zone=public --add-port=9443/tcp

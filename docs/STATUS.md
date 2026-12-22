@@ -10,6 +10,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Real firewalld zone and port inspection.
 - Real add/remove of ports, firewalld services and source-restricted ports in the runtime ruleset; confirmation commits the same rule to the permanent configuration.
 - Port ranges, with changes refused when firewalld could not undo them exactly.
+- Detection of firewall and SELinux changes made outside NixFence, checked when a host is opened in the panel.
 - Changing the administrator password from the panel.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.

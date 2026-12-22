@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS operations (
     created_at INTEGER NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    state TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at INTEGER NOT NULL,
@@ -59,6 +66,7 @@ CREATE INDEX IF NOT EXISTS operations_host_status ON operations(host_id, status)
 
 
 SCHEMA_VERSION = 1
+KEEP_SNAPSHOTS = 100  # per host
 
 
 class Database:
@@ -124,6 +132,22 @@ class Database:
     def audit(self, action: str, *, host_id: int | None = None, detail: dict | None = None) -> None:
         self.execute("INSERT INTO audit (created_at, actor, action, host_id, detail) VALUES (?,?,?,?,?)",
                      (int(time.time()), "admin", action, host_id, json.dumps(detail or {}, sort_keys=True)))
+
+    def unresolved(self, host_id: int) -> bool:
+        return self.one(f"SELECT id FROM operations WHERE host_id=? AND status IN {UNRESOLVED}",
+                        (host_id,)) is not None
+
+    def latest_snapshot(self, host_id: int) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM snapshots WHERE host_id=? ORDER BY id DESC LIMIT 1", (host_id,))
+
+    def add_snapshot(self, host_id: int, reason: str, state: dict) -> int:
+        with self.connect() as db:
+            ident = db.execute("INSERT INTO snapshots (host_id,created_at,reason,state) VALUES (?,?,?,?)",
+                               (host_id, int(time.time()), reason, json.dumps(state, sort_keys=True))).lastrowid
+            db.execute("DELETE FROM snapshots WHERE host_id=? AND id NOT IN "
+                       "(SELECT id FROM snapshots WHERE host_id=? ORDER BY id DESC LIMIT ?)",
+                       (host_id, host_id, KEEP_SNAPSHOTS))
+        return ident
 
     def remove_host(self, host_id: int, *, force: bool = False) -> None:
         """Forget a host and its operations. The audit trail is kept."""

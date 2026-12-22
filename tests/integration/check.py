@@ -4,6 +4,7 @@ import sys
 import time
 from pathlib import Path
 
+from nixfence import drift
 from nixfence.config import Settings
 from nixfence.database import Database
 from nixfence.remote import (HELPER, ChangeError, RemoteError, call, confirm_change, inspect,
@@ -169,6 +170,12 @@ def recovered():
     expect(state(boolean) == [True, True], "confirmed boolean survived the reboot")
 
 
+def differences():
+    found = drift.check(db, host, ssh)["changes"]
+    return {f"{change['item']} {sign}{entry}" for change in found
+            for sign, key in (("+", "added"), ("-", "removed")) for entry in change[key]}
+
+
 command = sys.argv[1]
 if command == "changes":
     changes()
@@ -176,6 +183,12 @@ elif command == "rules":
     rules()
 elif command == "ranges":
     ranges()
+elif command == "save-state":
+    drift.accept(db, host, ssh, drift.check(db, host, ssh)["digest"])
+    expect(not differences(), "saved the state of the host")
+elif command == "drift":  # the outside changes that must be found, nothing else
+    found = differences()
+    expect(found == set(sys.argv[2:]), f"changes made outside NixFence: {sorted(found) or 'none'}")
 elif command == "selinux":
     selinux()
 elif command == "recovered":

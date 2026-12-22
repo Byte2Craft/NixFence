@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__
+from . import __version__, drift
 from .config import Settings
 from .database import Database
 from .engine import analyze_policy
@@ -37,6 +37,10 @@ class Login(Strict):
 class PasswordChange(Strict):
     current: str = Field(min_length=1, max_length=1024)
     new: str = Field(min_length=15, max_length=1024)
+
+
+class AcceptState(Strict):
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class HostCreate(Strict):
@@ -207,7 +211,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "version": __version__, "host_support": "Rocky/Alma/RHEL 9",
                 "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
-                                 "audit trail", "offline policy analysis"],
+                                 "audit trail", "detection of changes made outside NixFence", "offline policy analysis"],
                 "limitations": ["single-admin", "one change at a time",
                                 "no cross-distribution production validation yet"]}
 
@@ -222,6 +226,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         try:
             h.validate()
             info = inspect(h, ssh_factory(h))  # fail closed; no unverified hosts in inventory
+            state = drift.read_state(ssh_factory(h))
             ident = db.execute("INSERT INTO hosts (name,address,ssh_port,ssh_user,created_at) VALUES (?,?,?,?,?)",
                                (h.name, h.address, h.ssh_port, h.ssh_user, int(time.time())))
         except (ValueError, ChangeError) as exc:
@@ -232,6 +237,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             if isinstance(exc, HTTPException):
                 raise
             raise HTTPException(409, "Host already enrolled or database rejected the record") from exc
+        db.add_snapshot(ident, "enrolled", state)
         db.audit("host_enrolled", host_id=ident, detail={"address": h.address, "os": info["os"]})
         return {"id": ident, "inspection": info}
 
@@ -269,6 +275,26 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             reply = call(ssh_factory(h), "zone", zone)
             return {key: reply[key] for key in ("zone", "ports", "services", "rich_rules")}
         except (ChangeError, RemoteError) as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.get("/api/v1/hosts/{host_id}/drift")
+    def check_drift(host_id: int, _user: dict = Depends(session)):
+        h = load_host(host_id)
+        try:
+            return drift.check(db, h, ssh_factory(h))
+        except ChangeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except RemoteError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/v1/hosts/{host_id}/drift/accept")
+    def accept_drift(host_id: int, data: AcceptState, _user: dict = Depends(write_session)):
+        h = load_host(host_id)
+        try:
+            return drift.accept(db, h, ssh_factory(h), data.digest)
+        except ChangeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except RemoteError as exc:
             raise HTTPException(502, str(exc)) from exc
 
     def stage(host_id: int, kind: str, target: dict, desired: bool, seconds: int) -> dict:

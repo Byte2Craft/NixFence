@@ -50,9 +50,18 @@ on_host bash /root/nixfence/install.sh /root/nixfence/key.pub >/dev/null  # repe
     docker exec -i "$id-app" sh -c 'cat > /data/known_hosts'
 docker exec -i "$id-app" sh -c 'cat > /data/check.py' < tests/integration/check.py
 
+check save-state
 check changes
 check rules
 check ranges
+check drift
+echo "== changes made outside NixFence"
+on_host firewall-cmd -q --zone=public --add-service=ftp
+on_host firewall-cmd -q --permanent --zone=dmz --add-forward-port=port=81:proto=tcp:toport=8081
+check drift 'runtime/public/services +ftp' 'permanent/dmz/forward-ports +port=81:proto=tcp:toport=8081:toaddr='
+on_host firewall-cmd -q --zone=public --remove-service=ftp
+on_host firewall-cmd -q --permanent --zone=dmz --remove-forward-port=port=81:proto=tcp:toport=8081
+check drift
 echo "== rollback while the controller is gone and firewalld is down"
 check stage 9443 15
 docker pause "$id-app" >/dev/null
