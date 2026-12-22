@@ -10,7 +10,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Recovery of unconfirmed changes after a reboot
 - [x] Container and VM tests, including power loss
 
-## 0.3 — Express what a firewall should do
+## 0.3 — Express what a firewall should do (0.3.0-beta.1)
 
 - [x] Database upgrades that keep existing hosts and history
 - [x] Allow and remove firewalld services such as `https`
