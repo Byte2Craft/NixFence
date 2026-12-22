@@ -29,6 +29,7 @@ from .database import Database
 from .engine import analyze_policy
 from .passwords import password_matches, set_password
 from .models import FirewallPolicy, PolicyAnalysis
+from .plan import preview
 from .remote import (ChangeError, RemoteError, call, confirm_change, expire_operations,
                      inspect, revert_change, stage_change, verify_change)
 from .ssh import Host, SSH
@@ -100,6 +101,11 @@ class SELinuxChange(Strict):
 class GroupData(Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
     host_ids: list[int] = Field(max_length=1000)
+
+
+class PolicyPreview(Strict):
+    zone: str = Field(min_length=1, max_length=63)
+    policy: FirewallPolicy
 
 
 class RolloutCreate(Strict):
@@ -253,7 +259,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "version": __version__, "host_support": "Rocky/Alma/RHEL 9",
                 "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
-                                 "audit trail", "detection of changes made outside NixFence", "offline policy analysis"],
+                                 "audit trail", "detection of changes made outside NixFence", "offline policy analysis", "policy preview for a host"],
                 "limitations": ["single-admin", "one open change per host",
                                 "no cross-distribution production validation yet"]}
 
@@ -469,6 +475,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     @app.get("/api/v1/audit")
     def audit(_user: dict = Depends(session)):
         return {"items": db.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 150")}
+
+    @app.post("/api/v1/hosts/{host_id}/policy/preview")
+    def preview_policy(host_id: int, data: PolicyPreview, _user: dict = Depends(write_session)):
+        h = load_host(host_id)
+        if db.unresolved(host_id):
+            raise HTTPException(409, "Confirm or revert the open change on this host first")
+        try:
+            return preview(data.policy, drift.read_state(ssh_factory(h)), data.zone, h.ssh_port)
+        except ValueError as exc:  # includes ChangeError
+            raise HTTPException(409, str(exc)) from exc
+        except RemoteError as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/v1/audit/export")
     def export_audit(_user: dict = Depends(session)):

@@ -246,6 +246,30 @@ function describeDrift({item, added, removed}) {
   if (SINGLE_VALUE.test(item) && added.length && removed.length) return [`${itemName(item)}: changed from ${removed} to ${added}`];
   return [...added.map(entry => `${itemName(item)}: added ${entry}`), ...removed.map(entry => `${itemName(item)}: removed ${entry}`)];
 }
+let policy = null;
+function hidePolicy() { policy = null; $('policy-file').value = ''; $('policy-result').hidden = true; }
+async function previewPolicy() {
+  const host = selectedHost('firewall-host'), zone = $('fw-zone').value;
+  const open = operations.find(op => op.host_id === host && UNRESOLVED.includes(op.status));
+  const show = (summary, notes, steps) => {
+    $('policy-summary').textContent = summary;
+    $('policy-notes').replaceChildren(...notes.map(note => text('li', note)));
+    $('policy-rows').replaceChildren(...steps.map((step, index) => {
+      const tr = document.createElement('tr'), td = document.createElement('td');
+      tr.append(text('td', `${step.allow ? 'Allow' : 'Remove'} ${ruleName(step)}`, 'rule'));
+      // One at a time and in order: access is opened before something else is closed.
+      if (index === 0) td.append(button('Stage', () => stageFirewall(step), 'primary')); else td.textContent = 'later';
+      tr.append(td); return tr;
+    }));
+    $('policy-rows').closest('.host-table').hidden = !steps.length;
+    $('policy-result').hidden = false;
+  };
+  if (open) { show('Confirm or revert the open change on this host to see the next step.', [], []); return; }
+  const out = await api(`/api/v1/hosts/${host}/policy/preview`, 'POST', {zone, policy});
+  if (out.blockers.length) { show(`${out.policy} cannot be applied to zone ${zone}:`, out.blockers, []); return; }
+  show(out.steps.length ? `${out.policy}: ${out.steps.length} steps left in zone ${zone} of ${hostLabel(host)}.` : `Zone ${zone} of ${hostLabel(host)} matches ${out.policy}.`,
+    [...out.warnings.map(note => `Warning: ${note}`), ...out.kept], out.steps);
+}
 function snapshotLabel(item) {
   const when = new Date(item.created_at * 1000).toLocaleString();
   const op = item.reason.startsWith('change ') && operations.find(o => o.id === item.reason.slice(7));
@@ -273,6 +297,7 @@ let driftRequest = 0;
 function hideDrift() { driftRequest += 1; $('drift').hidden = true; $('history').hidden = true; }
 async function loadDrift(id) {
   hideDrift();
+  if (policy) previewPolicy().catch(error => flash(error.message, true));
   const request = driftRequest;
   const show = (title, lines, digest) => {
     if (request !== driftRequest) return;  // another host was opened meanwhile
@@ -436,6 +461,15 @@ $('group-form').addEventListener('submit', async (event) => {
     flash(`Saved the group ${data.name}.`); editGroup(null); await reload();
   } catch (error) { flash(error.message, true); }
 });
+$('policy-file').addEventListener('change', async () => {
+  const file = $('policy-file').files[0];
+  $('policy-result').hidden = true; policy = null;
+  if (!file) return;
+  try {
+    try { policy = JSON.parse(await file.text()); } catch (_) { throw new Error(`${file.name} is not valid JSON.`); }
+    if (!$('fw-zone').dataset.host) await inspectHost(selectedHost('firewall-host')); else await previewPolicy();
+  } catch (error) { hidePolicy(); flash(error.message, true); }
+});
 $('refresh').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('load-hosts').addEventListener('click', () => reload().catch(e => flash(e.message, true)));
 $('host-form').addEventListener('submit', async (event) => {
@@ -464,7 +498,7 @@ $('service-form').addEventListener('submit', (event) => {
 });
 $('fw-zone').addEventListener('change', () => {
   if (!$('fw-zone').dataset.host) return;
-  loadZone(selectedHost('firewall-host')).catch(e => flash(e.message, true));
+  loadZone(selectedHost('firewall-host')).then(() => policy && previewPolicy()).catch(e => flash(e.message, true));
 });
 $('firewall-host').addEventListener('change', () => {
   if ($('firewall-host').value) inspectHost(Number($('firewall-host').value));
