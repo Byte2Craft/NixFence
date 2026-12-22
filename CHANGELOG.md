@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1 (not production validated)
 
 - **Action required:** run `host/install.sh` again on each host. The panel rejects older helpers until then; rollbacks already scheduled on a host keep working.
 - Allow and remove firewalld services such as `https`.

@@ -30,7 +30,7 @@ Run `host/install.sh` with `secrets/id_ed25519.pub` on the target. It creates th
 ## 3. Pull the published image (no local build)
 
 ```bash
-docker pull byte2craft/nixfence-community:0.2.0-beta.3
+docker pull byte2craft/nixfence-community:0.3.0-beta.1
 docker compose up -d --no-build
 ```
 
@@ -44,7 +44,7 @@ docker scout cves --exit-code nixfence-community:security-candidate
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 ```
 
-The default image is `byte2craft/nixfence-community:0.2.0-beta.3` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
+The default image is `byte2craft/nixfence-community:0.3.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
 
 ## 5. Backups and local access
 
