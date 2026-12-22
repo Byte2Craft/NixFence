@@ -34,10 +34,10 @@ The release pipeline refuses to publish if Docker Scout detects **any known CVE*
 A clean scan does not establish production readiness: test SSH, sudo and independent
 host rollback on disposable Rocky/Alma/RHEL 9 VMs.
 
-1. Download the deployment configuration and generate credentials:
+1. Download the release that matches the image (the host helper on `main` may be newer) and generate credentials:
 
 ```bash
-git clone https://github.com/Byte2Craft/NixFence.git
+git clone --branch v0.2.0-beta.3 https://github.com/Byte2Craft/NixFence.git
 cd NixFence
 python scripts/bootstrap.py
 ```
