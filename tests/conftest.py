@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 from pathlib import Path
 
 import pytest
@@ -8,108 +12,98 @@ from fastapi.testclient import TestClient
 from nixfence.api import create_app
 from nixfence.config import Settings
 from nixfence.database import Database
-from nixfence.ssh import Result
+from nixfence.remote import HELPER
+from nixfence.ssh import RemoteError, Result
 
 
-class FakeSSH:
-    """Deterministic command interpreter. Does not contact a real VM."""
-    def __init__(self):
-        self.calls = []
-        self.runtime = {}
-        self.permanent = {}
+def load_helper(state_dir):
+    path = str(Path(__file__).resolve().parents[1] / "host" / "nixfence-helper")
+    loader = importlib.machinery.SourceFileLoader("nixfence_helper", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("nixfence_helper", loader))
+    loader.exec_module(module)
+    module.STATE_DIR = str(state_dir)
+    module.lock = contextlib.nullcontext
+    return module
+
+
+class FakeHost:
+    """Runs the real host helper against simulated firewalld, SELinux and systemd."""
+    def __init__(self, state_dir):
+        state_dir.mkdir()
+        self.helper = load_helper(state_dir)
+        self.helper.run = self.command
+        self.helper.cmd_inspect = self.inspect
+        self.helper.COMMANDS["inspect"] = (self.inspect, 0)
+        self.calls = []          # commands the helper ran on the host
+        self.requests = []       # what arrived over SSH
+        self.ports = {False: set(), True: set()}  # keyed by permanent
         self.booleans = {"httpd_can_network_connect": False, "nis_enabled": True}
-        self.timer = False
-        self.timer_allowed = True
-        self.scripts = {}
-        self.original_runtime = {}
-        self.original_permanent = {}
-        self.original_booleans = {}
-        self.os_release = 'ID="rocky"\nVERSION_ID="9.5"\nPRETTY_NAME="Rocky Linux 9.5"'
+        self.timers = set()
+        self.fail = lambda args: False
+        self.drop_reply = False
+        self.firewalld = "running"
+        self.os = {"id": "rocky", "version": "9.5", "name": "Rocky Linux 9.5"}
 
-    def run(self, *args, **kwargs):
-        self.calls.append(("run", args))
-        if args == ("cat", "/etc/os-release"):
-            return Result(0, self.os_release, "")
-        raise AssertionError(f"Unknown SSH command {args}")
+    # SSH side
+    def sudo(self, *args, expect=(0,), timeout=25):
+        self.requests.append(args)
+        assert args[0] == HELPER, "only the helper may run as root"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.helper.main(list(args[1:]))
+        if self.drop_reply:
+            raise RemoteError("SSH remote command timed out")
+        assert code in expect
+        return Result(code, out.getvalue().strip(), "")
 
-    def sudo(self, *args, **kwargs):
-        self.calls.append(("sudo", args))
-        input_text = kwargs.get("input_text")
-        if args[:2] == ("firewall-cmd", "--state"):
-            return Result(0, "running", "")
-        if args[:2] == ("firewall-cmd", "--get-active-zones"):
-            return Result(0, "public\n  interfaces: eth0", "")
-        if args[:2] == ("firewall-cmd", "--get-default-zone"):
-            return Result(0, "public", "")
-        if args[:2] == ("firewall-cmd", "--get-zones"):
-            return Result(0, "public home", "")
+    # Host side
+    def inspect(self):
+        return {"os": self.os, "firewalld": self.firewalld, "selinux": "Enforcing", "default_zone": "public",
+                "zones": ["public", "home"], "active_zones": "public", "zone_details": "", "helper_version": "test"}
+
+    def command(self, *args, ok=(0,)):
+        self.calls.append(args)
+        if self.fail(args):
+            raise self.helper.Failed(f"{args[0]} failed")
         if args[0] == "firewall-cmd":
-            permanent = "--permanent" in args
-            zone = next((s.split("=", 1)[1] for s in args if s.startswith("--zone=")), "public")
-            query = next((s.split("=", 1)[1] for s in args if s.startswith("--query-port=")), None)
-            add = next((s.split("=", 1)[1] for s in args if s.startswith("--add-port=")), None)
-            remove = next((s.split("=", 1)[1] for s in args if s.startswith("--remove-port=")), None)
-            current = self.permanent if permanent else self.runtime
-            if query is not None:
-                allowed = current.get((zone, query), False)
-                return Result(0 if allowed else 1, "yes" if allowed else "no", "")
-            if add is not None:
-                current[(zone, add)] = True
-                return Result(0, "success", "")
-            if remove is not None:
-                current[(zone, remove)] = False
-                return Result(0, "success", "")
-            if "--list-all" in args:
-                return Result(0, "public (active)\n  services: ssh", "")
-            if "--list-ports" in args:
-                ports = [spec for (z, spec), enabled in current.items() if z == zone and enabled]
-                return Result(0, " ".join(ports), "")
-            if "--list-services" in args:
-                return Result(0, "ssh", "")
-        if args[0] == "getenforce":
-            return Result(0, "Enforcing", "")
-        if args[0] == "getsebool":
-            if args[1] == "-a":
-                return Result(0, "\n".join(f"{k} --> {'on' if v else 'off'}" for k, v in self.booleans.items()), "")
-            if args[1] not in self.booleans:
-                return Result(1, "", "Unknown boolean")
-            return Result(0, f"{args[1]} --> {'on' if self.booleans[args[1]] else 'off'}", "")
+            ports = self.ports["--permanent" in args]
+            action, _, value = args[-1].partition("=")
+            if action == "--get-zones":
+                return 0, "public home"
+            if action == "--query-port":
+                return (0, "yes") if value in ports else (1, "no")
+            if action == "--add-port":
+                ports.add(value)
+                return 0, "success"
+            if action == "--remove-port":
+                ports.discard(value)
+                return 0, "success"
+            if action == "--list-ports":
+                return 0, " ".join(sorted(ports))
+            if action == "--list-services":
+                return 0, "ssh"
+        if args == ("getsebool", "-a"):
+            return 0, "\n".join(f"{k} --> {'on' if v else 'off'}" for k, v in self.booleans.items())
         if args[0] == "setsebool":
             self.booleans[args[1]] = args[2] == "on"
-            return Result(0, "", "")
-        if args[0] == "install":
-            return Result(0, "", "")
-        if args[0] == "tee":
-            self.scripts[args[1]] = input_text
-            self.original_runtime = self.runtime.copy()
-            self.original_permanent = self.permanent.copy()
-            self.original_booleans = self.booleans.copy()
-            return Result(0, "", "")
-        if args[0] == "chmod":
-            return Result(0, "", "")
+            return 0, ""
+        if args == ("sshd", "-T"):
+            return 0, "port 22\nport 2222\naddressfamily any"
         if args[0] == "systemd-run":
-            if not self.timer_allowed:
-                from nixfence.ssh import RemoteError
-                raise RemoteError("systemd-run unavailable")
-            self.timer = True
-            return Result(0, "Running as unit", "")
+            self.timers.add(next(a for a in args if a.startswith("--unit=")).split("=")[1] + ".timer")
+            return 0, ""
         if args[:2] == ("systemctl", "is-active"):
-            return Result(0 if self.timer else 3, "active" if self.timer else "inactive", "")
+            return (0, "active") if args[2] in self.timers else (3, "inactive")
         if args[:2] == ("systemctl", "stop"):
-            self.timer = False
-            return Result(0, "", "")
-        if args[:2] == ("test", "-f"):
-            return Result(0 if args[2] in self.scripts else 1, "", "")
-        if args[0] == "/bin/sh":
-            self.runtime = self.original_runtime.copy()
-            self.permanent = self.original_permanent.copy()
-            self.booleans = self.original_booleans.copy()
-            self.scripts.pop(args[1], None)
-            return Result(0, "", "")
-        if args[0] == "rm":
-            self.scripts.pop(args[-1], None)
-            return Result(0, "", "")
-        raise AssertionError(f"Unknown sudo command {args}")
+            self.timers.discard(args[2])
+            return 0, ""
+        raise AssertionError(f"Unexpected host command {args}")
+
+    def fire_timer(self, op_id):
+        """What systemd does at the deadline."""
+        self.timers.discard(f"nixfence-rb-{op_id}.timer")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return self.helper.main(["rollback", op_id])
 
 
 @pytest.fixture
@@ -125,7 +119,7 @@ def environment(tmp_path):
                         known_hosts=secret / "known_hosts", web_dir=web,
                         cookie_secure=False, allowed_origin="http://127.0.0.1:8080")
     db = Database(settings.database)
-    fake = FakeSSH()
+    fake = FakeHost(tmp_path / "host")
     client = TestClient(create_app(settings, db=db, ssh_factory=lambda h: fake),
                         base_url="http://127.0.0.1:8080")
     return client, db, fake, settings

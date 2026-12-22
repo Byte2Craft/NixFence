@@ -18,11 +18,12 @@
 ## What works today
 
 - **Real host enrollment:** SSH with pinned host keys (`StrictHostKeyChecking=yes`), no unverified-host acceptance, no per-host web agent.
-- **Supported target scope:** Rocky Linux 9 / AlmaLinux 9 / RHEL 9 with running firewalld, SELinux, systemd and passwordless privileged commands.
+- **Supported target scope:** Rocky Linux 9 / AlmaLinux 9 / RHEL 9 with running firewalld, SELinux, systemd and the NixFence host helper.
+- **Constrained root access:** The SSH user may run one root-owned helper through sudo. It accepts a fixed set of validated operations, never commands, paths or scripts.
 - **Live read-only discovery:** Linux version, SELinux enforcement mode, active/default firewalld zones and real port/service state.
 - **Real firewall changes:** Add/remove one firewalld port allowance in the runtime ruleset; confirm to persist that same port, or revert.
 - **Real SELinux boolean changes:** Read booleans, stage a runtime toggle and confirm or revert; confirmed SELinux values are **runtime-only**.
-- **Independent host rollback timer:** Staging first schedules and verifies a systemd transient timer on the target host. The control plane does not assume a timed-out change was recovered without checking the host.
+- **Independent host rollback timer:** The host records the original state and starts a systemd timer before a change is applied. A rollback that fails is retried. After a lost connection, "Check host" reads the real outcome from the host.
 - **Authentication and history:** Single-admin login, server-side sessions, HTTP-only cookies, CSRF, login throttling, SQLite audit records.
 - **Offline policy analyzer:** JSON policy validation remains separate from live deployment; analyzer results never trigger SSH commands.
 
@@ -43,8 +44,8 @@ python scripts/bootstrap.py
 
 On Windows CMD, use `py scripts\bootstrap.py` if necessary.
 
-2. Follow [host preparation](docs/HOST_PREPARATION.md): configure a dedicated
-SSH account, independently verify the host key and populate `secrets/known_hosts`.
+2. Follow [host preparation](docs/HOST_PREPARATION.md): run `host/install.sh` on
+each target, independently verify the host key and populate `secrets/known_hosts`.
 Protect the generated admin password and private SSH key; do not commit `secrets/`.
 
 3. Pull the verified image and launch the supplied Docker Compose configuration:
@@ -92,7 +93,7 @@ Do **not** publish a build which Docker Scout reports as vulnerable.
 - The service listens on Docker host `127.0.0.1:8080` by default. For remote operator access use `ssh -L 8080:127.0.0.1:8080 admin@docker-host`.
 - The SSH runner rejects unknown or changed host keys. Every target has to be explicitly enrolled and pass real inspections. Only OpenSSH key authentication is used.
 - Any staged change requires the remote systemd timer to become active. Firewalld changes are initially **runtime-only**, then made permanent explicitly on confirmation; no blanket `firewall-cmd --reload` is performed.
-- **Unresolved safety risk:** This beta needs privileged `sudo` operations such as `tee`, `systemd-run` and `/bin/sh`. These are broad root privileges; a tightly constrained root helper and independent security review are required before production use.
+- **Remaining risk:** sudo is limited to the host helper, but whoever controls NixFence or its SSH key can still open any firewalld port and toggle any SELinux boolean. An independent security review is required before production use.
 - Only one in-flight change per host; no multi-user RBAC, host groups, bulk deploy, arbitrary firewall syntax, nftables adapter, persistent SELinux toggles or HA yet.
 - An unreachable host, malfunctioning systemd timer or crash can defeat rollback. Expired changes are labeled `needs_review`, never automatically declared safe.
 
@@ -101,6 +102,7 @@ See the [full status](docs/STATUS.md), [architecture](docs/ARCHITECTURE.md) and 
 ## Project layout
 
 ```text
+host/            Root helper and installer for managed Linux hosts
 src/nixfence/    FastAPI, SSH transport, auth, transactions, policy analyzer
 web/             Real host-management browser console
 scripts/         Bootstrap credentials
@@ -109,7 +111,7 @@ compose.build.yaml  Local image build override
 Dockerfile       Unprivileged container with OpenSSH client
 .github/workflows/ CI and opt-in tag-triggered Docker Hub publishing
 docs/            Installation, host preparation, safety and roadmap
-tests/           Unit and API tests with simulated SSH command results
+tests/           Unit and API tests against a simulated host, plus Docker integration tests
 ```
 
 ## Community license and contributions

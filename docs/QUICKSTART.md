@@ -4,7 +4,7 @@
 
 - Docker with Compose v2, Python 3.11+ for local bootstrap, and OpenSSH `ssh-keygen`.
 - A reachable dedicated Rocky Linux 9, AlmaLinux 9 or RHEL 9 host with firewalld, SELinux, systemd and OpenSSH.
-- A dedicated non-root SSH user, authorized public key, and non-interactive sudo privileges for NixFence's **limited beta command set**. See [host preparation](HOST_PREPARATION.md).
+- Root access to that host once, to install the NixFence host helper. See [host preparation](HOST_PREPARATION.md).
 - Network access from the NixFence container to the target host on its SSH port.
 
 ## 1. Generate deployment credentials
@@ -25,7 +25,7 @@ sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 Collect the public host key through an independent channel, compare its fingerprint and add the verified key to `secrets/known_hosts`. A raw `ssh-keyscan` output is **not trust verification**. If using a custom port, the known_hosts entry must use `[host.example.com]:2222` syntax.
 
-Install `secrets/id_ed25519.pub` in the target dedicated SSH user's `authorized_keys`. Verify the account can perform the necessary sudo commands non-interactively.
+Run `host/install.sh` with `secrets/id_ed25519.pub` on the target. It creates the SSH user and limits its sudo right to the NixFence helper. See [host preparation](HOST_PREPARATION.md).
 
 ## 3. Pull the published image (no local build)
 

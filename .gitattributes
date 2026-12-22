@@ -1,0 +1,3 @@
+# These run on Linux hosts; a Windows checkout must not add CR characters.
+host/* text eol=lf
+*.sh text eol=lf

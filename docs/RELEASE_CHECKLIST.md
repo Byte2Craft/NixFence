@@ -8,6 +8,7 @@
 - [ ] Validate independent host-side rollback after SSH disconnect and controller crash.
 - [ ] Verify port rollback restores BOTH runtime and permanent pre-change states.
 - [ ] Verify SELinux boolean runtime rollback and document lack of persistence.
+- [ ] Upgraded hosts have no sudo rule other than the NixFence helper.
 - [ ] Review sudo privilege escalation risk and container permissions.
 - [ ] Check dependency vulnerabilities, licensing and architecture support.
 - [ ] Deploy only to local trusted networks; maintain a console recovery plan.

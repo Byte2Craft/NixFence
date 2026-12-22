@@ -1,0 +1,84 @@
+"""Checks that run inside the NixFence image against the disposable host (see run.sh)."""
+import sys
+import time
+from pathlib import Path
+
+from nixfence.config import Settings
+from nixfence.database import Database
+from nixfence.remote import (HELPER, ChangeError, RemoteError, call, confirm_change, inspect,
+                             revert_change, stage_change, verify_change)
+from nixfence.ssh import SSH, Host
+
+DATA = Path("/data")
+settings = Settings(database=DATA / "it.sqlite3", admin_user="admin", admin_password_file=DATA / "unused",
+                    ssh_key=DATA / "id_ed25519", known_hosts=DATA / "known_hosts", web_dir=Path("/app/web"),
+                    cookie_secure=False, allowed_origin="http://127.0.0.1:8080")
+db = Database(settings.database)
+if not db.one("SELECT id FROM hosts"):
+    db.execute("INSERT INTO hosts (name,address,ssh_port,ssh_user,created_at) VALUES ('it','managed-host',22,'nixfence',0)")
+host = Host(1, "it", "managed-host", 22, "nixfence")
+ssh = SSH(settings, host)
+
+
+def ports():
+    reply = call(ssh, "zone", "public")
+    return reply["runtime_ports"].split(), reply["permanent_ports"].split()
+
+
+def expect(ok, message):
+    print(("ok    " if ok else "FAIL  ") + message, flush=True)
+    if not ok:
+        sys.exit(1)
+
+
+def refused(action, *errors):
+    try:
+        action()
+    except errors:
+        return True
+    return False
+
+
+def stage(port, allow, seconds):
+    return stage_change(db, host, ssh, kind="firewall_port", desired=allow, seconds=seconds,
+                        target={"zone": "public", "port": port, "protocol": "tcp"})["id"]
+
+
+def changes():
+    info = inspect(host, ssh)
+    expect(info["firewalld"] == "running", f"inspected {info['os']['name']}, SELinux {info['selinux']}")
+    for command in (["/bin/sh", "-c", "id"], ["tee", "/etc/x"], ["systemd-run", "id"], ["firewall-cmd", "--state"],
+                    ["python3", HELPER, "inspect"]):
+        expect(refused(lambda: ssh.sudo(*command), RemoteError), f"sudo refuses {command[0]}")
+    expect(refused(lambda: ssh.run("cat", "/var/lib/nixfence/lock"), RemoteError), "SSH user cannot read helper state")
+    expect(refused(lambda: ssh.run("sh", "-c", f"echo >> {HELPER}"), RemoteError), "SSH user cannot modify the helper")
+    expect(refused(lambda: stage(22, False, 60), ChangeError), "removing the SSH port is refused")
+
+    op = stage(8443, True, 60)
+    expect(ports() == (["8443/tcp"], []), "staged port is runtime-only")
+    expect(refused(lambda: call(ssh, "stage-port", "f" * 32, "60", "public", "81", "tcp", "on"), ChangeError),
+           "host refuses a second change while one is pending")
+    expect(confirm_change(db, host, ssh, op)["status"] == "confirmed", "change confirmed")
+    expect(ports() == (["8443/tcp"], ["8443/tcp"]), "confirmed port is permanent")
+
+    op = stage(8443, False, 60)
+    expect(ports() == ([], ["8443/tcp"]), "staged removal is runtime-only")
+    expect(revert_change(db, host, ssh, op)["status"] == "reverted_verified", "removal reverted")
+    expect(ports() == (["8443/tcp"], ["8443/tcp"]), "revert restored the port")
+
+    op = stage(9090, True, 10)
+    time.sleep(16)
+    expect("9090/tcp" not in ports()[0], "host timer rolled the port back")
+    expect(verify_change(db, host, ssh, op)["status"] == "reverted_verified", "rollback verified from host record")
+
+
+command = sys.argv[1]
+if command == "changes":
+    changes()
+elif command == "stage":
+    stage(int(sys.argv[2]), True, int(sys.argv[3]))
+    expect(f"{sys.argv[2]}/tcp" in ports()[0], "change staged")
+elif command == "rolled-back":
+    op_id = db.one("SELECT id FROM operations WHERE status='pending'")["id"]
+    expect(verify_change(db, host, ssh, op_id)["status"] == "reverted_verified", "rollback completed after retry")
+    expect(f"{sys.argv[2]}/tcp" not in ports()[0], "port is closed")

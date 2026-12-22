@@ -10,6 +10,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Real firewalld zone and port inspection.
 - Real port add/remove to the runtime ruleset; confirmation commits one port to permanent rules.
 - Real SELinux boolean read/list, runtime toggling and confirmation (runtime-only).
+- Host helper as the only sudo right of the SSH user, with an installer (`host/install.sh`).
 - Before any change: schedule a host-side independent rollback using systemd-run and verify active timer.
 - Manual revert and inspection; late/failed changes are marked `needs_review`, never assumed recovered.
 - Durable SQLite host inventory, operations and audit metadata.
@@ -17,12 +18,12 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 
 ## Not yet provided
 
-- A tightly scoped on-host sudo helper or audited least-privilege sudo policy.
+- An independent security review of the host helper.
 - Firewall rich-rule / zone reconfiguration, nftables adapters, bulk deployments or host groups.
 - SELinux persistent boolean modification (runtime-only intentionally).
 - Multi-user RBAC/SSO, approvals, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
-- Automated host VM/SSH-loss rollback verification and full integration tests.
+- Rollback tests on full VMs, including reboots, RHEL 9 and SELinux changes. Container-based tests cover firewalld on Rocky 9 and AlmaLinux 9.
 
 ## Safety claim limitation
 
