@@ -34,10 +34,15 @@
   </aside>
   <main class="main">
     <header class="topbar"><div><div class="eyebrow">LINUX HOST SECURITY / OPEN SOURCE</div><h1>Security workspace <span>Community Beta</span></h1></div>
-      <div class="top-actions"><button type="button" id="refresh" class="secondary">Refresh</button><button type="button" id="logout" class="ghost">Sign out</button></div>
+      <div class="top-actions"><button type="button" id="refresh" class="secondary">Refresh</button><button type="button" id="show-password" class="ghost">Change password</button><button type="button" id="logout" class="ghost">Sign out</button></div>
     </header>
     <div id="flash" role="status" aria-live="polite" hidden></div>
-    <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewall port changes and SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
+    <form id="password-form" class="panel form-grid" hidden>
+      <label>Current password <input id="current-pass" type="password" autocomplete="current-password" required></label>
+      <label>New password (15+ characters) <input id="new-pass" type="password" minlength="15" autocomplete="new-password" required></label>
+      <label>Repeat new password <input id="repeat-pass" type="password" minlength="15" autocomplete="new-password" required></label>
+      <button class="primary" type="submit">Save password</button></form>
+    <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewalld and SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
     <section class="stats"><div class="stat"><span>Enrolled hosts</span><strong id="host-count">0</strong><small>Verified SSH only</small></div><div class="stat"><span>Pending changes</span><strong id="pending-count">0</strong><small>Require confirmation</small></div><div class="stat"><span>Recent actions</span><strong id="event-count">0</strong><small>Local audit trail</small></div></section>
     <section class="panel" id="inventory"><div class="section-top"><div><p class="eyebrow">01 / HOST MANAGEMENT</p><h2>Managed Linux hosts</h2><p class="muted">Add a host only after pinning its SSH host key in the NixFence known_hosts file.</p></div><button id="load-hosts" class="secondary">Reload list</button></div>
       <form id="host-form" class="form-grid"><label>Host label <input id="host-name" placeholder="web-01" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
@@ -52,7 +57,7 @@
         <p id="host-summary" class="muted">No host loaded.</p>
         <div class="host-table"><table><thead><tr><th>Rule</th><th>Now</th><th>After reboot</th><th>Actions</th></tr></thead><tbody id="port-rows"><tr><td colspan="4" class="muted">Load a host to see what it allows.</td></tr></tbody></table></div>
         <div class="fields"><label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label></div>
-        <form id="firewall-form" class="fields"><h3>Open a port</h3><div class="form-row"><label>Port <input id="fw-port" type="number" min="1" max="65535" placeholder="8443" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>
+        <form id="firewall-form" class="fields"><h3>Open a port</h3><div class="form-row"><label>Port or range <input id="fw-port" pattern="\s*\d{1,5}\s*(-\s*\d{1,5}\s*)?" placeholder="8443 or 8000-8010" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>
           <label>Only from this network (optional) <input id="fw-source" placeholder="10.0.0.0/8"></label>
           <button class="primary" type="submit">Stage port</button></form>
         <form id="service-form" class="fields"><h3>Allow a service</h3><label>firewalld service <input id="fw-service" list="service-options" placeholder="https" required><datalist id="service-options"></datalist></label>

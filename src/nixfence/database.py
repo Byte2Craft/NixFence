@@ -1,4 +1,4 @@
-"""Small local SQLite store; passwords and private keys are never stored in it."""
+"""Small local SQLite store; it holds a password hash at most, never passwords or private keys."""
 from __future__ import annotations
 
 import json
@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     csrf_token TEXT NOT NULL,
     expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS login_failures (
     address TEXT PRIMARY KEY,

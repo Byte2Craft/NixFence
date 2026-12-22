@@ -105,6 +105,29 @@ def rules():
            "removing the ssh service is refused")
 
 
+def ranges():
+    """firewalld splits and swallows ranges; a rollback must give back exactly what was open."""
+    def span(first, last, allow, seconds=60):
+        return stage_change(db, host, ssh, kind="firewall_port", desired=allow, seconds=seconds,
+                            target={"zone": "public", "port": first, "port_end": last, "protocol": "tcp"})["id"]
+
+    start = ports()
+    confirm_change(db, host, ssh, span(7000, 7010, True))
+    before = ports()
+    expect("7000-7010/tcp" in before[1], "range opened")
+    op = span(7011, 7020, True, 10)
+    time.sleep(16)
+    verify_change(db, host, ssh, op)
+    expect(ports() == before, "rollback of a neighbouring range left the first range intact")
+    expect(refused(lambda: span(7005, 7030, True), ChangeError), "overlapping range is refused")
+    expect(refused(lambda: span(7003, 7005, False), ChangeError), "removing a part of a range is refused")
+    expect(ports() == before, "refusals changed nothing")
+    revert_change(db, host, ssh, span(7000, 7010, False))
+    expect(ports() == before, "reverting a removal restored the range")
+    confirm_change(db, host, ssh, span(7000, 7010, False))
+    expect(ports() == start, "range removed")
+
+
 BOOLEAN = "httpd_can_network_connect"
 
 
@@ -151,6 +174,8 @@ if command == "changes":
     changes()
 elif command == "rules":
     rules()
+elif command == "ranges":
+    ranges()
 elif command == "selinux":
     selinux()
 elif command == "recovered":

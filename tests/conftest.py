@@ -30,6 +30,12 @@ def load_helper(state_dir):
     return module
 
 
+def covers(rule, value):
+    (ports, protocol), (wanted, other) = rule.split("/"), value.split("/")
+    ends = [int(n) for n in ports.split("-")]
+    return protocol == other and all(ends[0] <= int(n) <= ends[-1] for n in wanted.split("-"))
+
+
 class FakeHost:
     """Runs the real host helper against simulated firewalld, SELinux and systemd."""
     def __init__(self, state_dir):
@@ -93,7 +99,8 @@ class FakeHost:
                 return 0, ("\n" if name == "rich-rules" else " ").join(sorted(rules))
             rules = self.rules[name]["--permanent" in args]
             if verb == "query":
-                return (0, "yes") if value in rules else (1, "no")
+                covered = value in rules or name == "port" and any(covers(rule, value) for rule in rules)
+                return (0, "yes") if covered else (1, "no")
             getattr(rules, {"add": "add", "remove": "discard"}[verb])(value)
             return 0, "success"
         if args == ("getsebool", "-a"):

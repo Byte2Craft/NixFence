@@ -15,8 +15,8 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Database upgrades that keep existing hosts and history
 - [x] Allow and remove firewalld services such as `https`
 - [x] Open a port only to a chosen network, for example a database to `10.0.0.0/8`
-- [ ] Port ranges, including a safe rollback when ranges overlap
-- [ ] Panel login that supports changing the password
+- [x] Port ranges, including a safe rollback when ranges overlap
+- [x] Panel login that supports changing the password
 
 ## 0.4 — Know what changed
 

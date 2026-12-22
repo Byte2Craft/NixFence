@@ -11,13 +11,14 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .config import Settings
 from .database import Database
 from .engine import analyze_policy
+from .passwords import password_matches, set_password
 from .models import FirewallPolicy, PolicyAnalysis
 from .remote import (ChangeError, RemoteError, call, confirm_change, expire_operations,
                      inspect, revert_change, stage_change, verify_change)
@@ -33,6 +34,11 @@ class Login(Strict):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class PasswordChange(Strict):
+    current: str = Field(min_length=1, max_length=1024)
+    new: str = Field(min_length=15, max_length=1024)
+
+
 class HostCreate(Strict):
     name: str = Field(min_length=1, max_length=64)
     address: str = Field(min_length=1, max_length=253)
@@ -43,6 +49,7 @@ class HostCreate(Strict):
 class FirewallChange(Strict):
     zone: str = Field(min_length=1, max_length=63)
     port: int = Field(ge=1, le=65535)
+    port_end: int | None = Field(default=None, ge=1, le=65535)
     protocol: Literal["tcp", "udp"] = "tcp"
     source: str | None = Field(default=None, max_length=64)
     allow: bool
@@ -52,6 +59,13 @@ class FirewallChange(Strict):
     @classmethod
     def normalize_source(cls, value: str | None) -> str | None:
         return None if value is None else str(ip_network(value.strip(), strict=False))
+
+
+    @model_validator(mode="after")
+    def check_range(self) -> FirewallChange:
+        if self.port_end is not None and self.port_end <= self.port:
+            raise ValueError("the last port of a range must be higher than the first")
+        return self
 
 
 class ServiceChange(Strict):
@@ -127,27 +141,29 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def health():
         return {"status": "ok", "edition": "community", "version": __version__}
 
-    @app.post("/api/auth/login")
-    def login(data: Login, request: Request, response: Response):
-        origin = request.headers.get("origin")
-        if origin and origin.rstrip("/") != settings.allowed_origin:
-            raise HTTPException(403, "Origin not allowed")
+    def check_password(request: Request, password: str, username: str = settings.admin_user) -> None:
+        """Refuse wrong credentials, and lock the address out after repeated failures."""
         ip = request.client.host if request.client else "unknown"
         now = int(time.time())
         attempt = db.one("SELECT attempts, locked_until FROM login_failures WHERE address=?", (ip,))
         if attempt and attempt["locked_until"] > now:
             raise HTTPException(429, "Too many login attempts; try later")
-        # Compare hashes to keep timing similar for different-length strings.
-        wanted = _hash(settings.admin_password())
-        provided = _hash(data.password)
-        good = secrets.compare_digest(data.username, settings.admin_user) and secrets.compare_digest(provided, wanted)
-        if not good:
+        good_user = secrets.compare_digest(username.encode(), settings.admin_user.encode())
+        if not (password_matches(db, settings, password) and good_user):
             count = (attempt["attempts"] if attempt and attempt["locked_until"] == 0 else 0) + 1
             lock = now + 300 if count >= 5 else 0
             db.execute("INSERT OR REPLACE INTO login_failures (address, attempts, locked_until) VALUES (?,?,?)",
                        (ip, count, lock))
             raise HTTPException(401, "Invalid credentials")
         db.execute("DELETE FROM login_failures WHERE address=?", (ip,))
+
+    @app.post("/api/auth/login")
+    def login(data: Login, request: Request, response: Response):
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") != settings.allowed_origin:
+            raise HTTPException(403, "Origin not allowed")
+        now = int(time.time())
+        check_password(request, data.password, data.username)
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         expires = now + settings.session_hours * 3600
@@ -163,6 +179,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def me(user: dict = Depends(session)):
         return {"username": settings.admin_user, "csrf": user["csrf_token"],
                 "expires_at": user["expires_at"]}
+
+    @app.post("/api/auth/password")
+    def change_password(data: PasswordChange, request: Request, user: dict = Depends(write_session)):
+        try:
+            check_password(request, data.current)
+        except HTTPException as exc:
+            # 401 would tell the panel that the session ended.
+            raise HTTPException(429 if exc.status_code == 429 else 403,
+                                "Current password is wrong" if exc.status_code == 401 else exc.detail) from exc
+        set_password(db, settings, data.new)
+        db.execute("DELETE FROM sessions WHERE token_hash<>?", (user["token_hash"],))
+        db.audit("password_changed")
+        return {"status": "changed"}
 
     @app.post("/api/auth/logout")
     def logout(response: Response, request: Request, _user: dict = Depends(write_session)):
@@ -254,6 +283,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     @app.post("/api/v1/hosts/{host_id}/changes/firewall")
     def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(write_session)):
         target = {"zone": data.zone, "port": data.port, "protocol": data.protocol}
+        if data.port_end is not None:
+            target["port_end"] = data.port_end
         if data.source is None:
             return stage(host_id, "firewall_port", target, data.allow, data.rollback_seconds)
         return stage(host_id, "firewall_source_port", {**target, "source": data.source},

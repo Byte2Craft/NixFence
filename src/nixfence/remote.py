@@ -77,15 +77,20 @@ def _record_host_state(db: Database, op_id: str, reply: dict) -> int:
     return expires_at
 
 
+def _port_text(target: dict) -> str:
+    return f"{target['port']}-{target['port_end']}" if target.get("port_end") else str(target["port"])
+
+
 def stage_change(db: Database, host: Host, ssh: SSH, *, kind: str, target: dict,
                  desired: bool, seconds: int) -> dict:
     op_id = uuid4().hex
     state = "on" if desired else "off"
     if kind in ("firewall_port", "firewall_source_port"):
         # The helper protects the ports sshd listens on; this also covers a forwarded SSH port.
-        if not desired and target["port"] == host.ssh_port and target["protocol"] == "tcp":
+        last = target.get("port_end") or target["port"]
+        if not desired and target["port"] <= host.ssh_port <= last and target["protocol"] == "tcp":
             raise ChangeError("Removing the SSH management port is blocked")
-        command = ("stage-port", op_id, str(seconds), target["zone"], str(target["port"]),
+        command = ("stage-port", op_id, str(seconds), target["zone"], _port_text(target),
                    target["protocol"], state)
         if kind == "firewall_source_port":
             command = ("stage-source-port", *command[1:-1], target["source"], state)
