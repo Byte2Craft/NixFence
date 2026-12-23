@@ -64,7 +64,7 @@ ssh -L 8080:127.0.0.1:8080 admin@docker-host.example.com
 
 Browse `http://127.0.0.1:8080` on your own workstation. An HTTPS reverse proxy requires setting `NIXFENCE_ALLOWED_ORIGIN` to its HTTPS origin, enabling secure cookies, and configuring the corresponding Trusted Host.
 
-## 6. Stop
+## 7. Stop
 
 ```bash
 docker compose down
