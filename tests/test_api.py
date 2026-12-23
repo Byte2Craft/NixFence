@@ -276,7 +276,7 @@ def test_change_password(environment, authenticated):
     client, db, _fake, headers = authenticated
     settings = environment[3]
     path = "/api/auth/password"
-    db.execute("INSERT INTO sessions VALUES ('other','x',9999999999)")
+    db.execute("INSERT INTO sessions VALUES ('other','x',9999999999,NULL)")
     assert client.post(path, json={"current": OLD, "new": NEW}).status_code == 403  # no CSRF token
     assert client.post(path, headers=headers, json={"current": OLD, "new": "short"}).status_code == 422
     assert client.post(path, headers=headers, json={"current": "wrong", "new": NEW}).status_code == 403

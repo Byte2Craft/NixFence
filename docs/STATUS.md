@@ -4,7 +4,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 
 ## Implemented
 
-- Single administrator, session cookie, CSRF token and login rate limiting.
+- Users with viewer, operator and administrator roles, session cookie, CSRF token and login rate limiting.
 - Real SSH connections using OpenSSH `StrictHostKeyChecking=yes` and a pinned known_hosts file.
 - Enrollment fails unless the host can be inspected (only Rocky/Alma/RHEL 9 with active firewalld).
 - Real firewalld zone and port inspection.
@@ -14,7 +14,8 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Comparing saved states, backup and restore, and audit export in the panel.
 - Host groups, and one change across a group that starts with one host and stops on the first failure.
 - Comparing a JSON policy with a zone and staging the resulting changes one by one. ICMP rules, output rules and exceptions to accept rules are not supported.
-- Changing the administrator password from the panel.
+- Changing your own password from the panel; administrators can reset the passwords of other users.
+- Audit entries that name the user.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
 - Recovery of unconfirmed changes at boot.
@@ -27,7 +28,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 
 - An independent security review of the host helper.
 - Other firewall rich rules, zone reconfiguration or nftables adapters.
-- Multi-user RBAC/SSO, approvals, full audit tamper-evidence, credential rotation UI.
+- Single sign-on, two-factor sign-in, approvals, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
 - Tests on RHEL 9 itself. Automated VM tests cover Rocky 9 and AlmaLinux 9.
 

@@ -33,8 +33,8 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 
 ## 0.6 — More than one administrator
 
-- [ ] Several users with viewer, operator and administrator roles
-- [ ] Audit entries that name the user
+- [x] Several users with viewer, operator and administrator roles
+- [x] Audit entries that name the user
 - [ ] Optional approval by a second person before a change
 
 ## 1.0 — Production readiness
