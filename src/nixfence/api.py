@@ -22,7 +22,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, drift, rollout
+from . import __version__, approvals, drift, rollout
 from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
 from .database import ACTOR, SYSTEM, Database
@@ -112,6 +112,10 @@ class SELinuxChange(Strict):
 class GroupData(Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
     host_ids: list[int] = Field(max_length=1000)
+
+
+class SettingsChange(Strict):
+    require_approval: bool
 
 
 class PolicyPreview(Strict):
@@ -440,26 +444,32 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         except ChangeError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    def stage(host_id: int, data) -> dict:
+    def stage(host_id: int, operation: dict) -> dict:
         h = load_host(host_id)
         try:
-            return stage_change(db, h, ssh_factory(h), **_operation(data))
+            return stage_change(db, h, ssh_factory(h), **operation)
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, RemoteError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    def stage_or_request(host_id: int, data, user: dict) -> dict:
+        load_host(host_id)
+        if approvals.required(db):
+            return approvals.request(db, user, operation=_operation(data), host_id=host_id)
+        return stage(host_id, _operation(data))
+
     @app.post("/api/v1/hosts/{host_id}/changes/firewall")
-    def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(operator)):
-        return stage(host_id, data)
+    def change_firewall(host_id: int, data: FirewallChange, user: dict = Depends(operator)):
+        return stage_or_request(host_id, data, user)
 
     @app.post("/api/v1/hosts/{host_id}/changes/service")
-    def change_service(host_id: int, data: ServiceChange, _user: dict = Depends(operator)):
-        return stage(host_id, data)
+    def change_service(host_id: int, data: ServiceChange, user: dict = Depends(operator)):
+        return stage_or_request(host_id, data, user)
 
     @app.post("/api/v1/hosts/{host_id}/changes/selinux")
-    def change_selinux(host_id: int, data: SELinuxChange, _user: dict = Depends(operator)):
-        return stage(host_id, data)
+    def change_selinux(host_id: int, data: SELinuxChange, user: dict = Depends(operator)):
+        return stage_or_request(host_id, data, user)
 
     def load_group(group_id: int) -> dict:
         group = db.one("SELECT * FROM host_groups WHERE id=?", (group_id,))
@@ -499,7 +509,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         h = load_host(host_id)
         return h, ssh_factory(h)
 
-    def on_rollout(action, *args, **kwargs) -> dict:
+    def refusing(action, *args, **kwargs):
         try:
             return action(db, *args, **kwargs)
         except ChangeError as exc:
@@ -513,17 +523,50 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {"items": [rollout.view(db, row["id"]) for row in rows]}
 
     @app.post("/api/v1/rollouts", status_code=201)
-    def start_rollout(data: RolloutCreate, _user: dict = Depends(operator)):
-        return on_rollout(rollout.start, connect, group=load_group(data.group_id), canary=data.first_host_id,
-                          **_operation(data.change))
+    def start_rollout(data: RolloutCreate, user: dict = Depends(operator)):
+        group = load_group(data.group_id)
+        if approvals.required(db):
+            return refusing(approvals.request, user, operation=_operation(data.change),
+                            host_id=data.first_host_id, group_id=data.group_id)
+        return refusing(rollout.start, connect, group=group, canary=data.first_host_id, **_operation(data.change))
 
     @app.post("/api/v1/rollouts/{rollout_id}/next")
     def advance_rollout(rollout_id: int, _user: dict = Depends(operator)):
-        return on_rollout(rollout.advance, connect, rollout_id)
+        return refusing(rollout.advance, connect, rollout_id)
 
     @app.post("/api/v1/rollouts/{rollout_id}/cancel")
     def cancel_rollout(rollout_id: int, _user: dict = Depends(operator)):
-        return on_rollout(rollout.cancel, rollout_id)
+        return refusing(rollout.cancel, rollout_id)
+
+    @app.get("/api/v1/settings")
+    def get_settings(_user: dict = Depends(session)):
+        return {"require_approval": approvals.required(db)}
+
+    @app.put("/api/v1/settings")
+    def change_settings(data: SettingsChange, _user: dict = Depends(administrator)):
+        refusing(approvals.require, data.require_approval)
+        return {"require_approval": approvals.required(db)}
+
+    @app.get("/api/v1/requests")
+    def requests(user: dict = Depends(session)):
+        return {"items": approvals.listing(db, user)}
+
+    @app.post("/api/v1/requests/{request_id}/approve")
+    def approve_request(request_id: int, user: dict = Depends(operator)):
+        row = refusing(approvals.approve, user, request_id)
+        try:
+            if row["group_id"] is None:
+                return stage(row["host_id"], row["operation"])
+            return refusing(rollout.start, connect, group=load_group(row["group_id"]), canary=row["host_id"],
+                            **row["operation"])
+        except HTTPException as exc:
+            approvals.failed(db, request_id, str(exc.detail))
+            raise
+
+    @app.post("/api/v1/requests/{request_id}/reject")
+    def reject_request(request_id: int, user: dict = Depends(operator)):
+        refusing(approvals.reject, user, request_id)
+        return {"status": "closed"}
 
     @app.get("/api/v1/operations")
     def operations(_user: dict = Depends(session)):

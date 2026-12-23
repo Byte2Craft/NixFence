@@ -10,6 +10,7 @@ let editedGroup = null;
 let users = [];
 let editedUser = null;
 let me = {};
+let requests = [];
 const autoChecked = new Set();
 const UNRESOLVED = ['pending', 'staging', 'confirming', 'reverting', 'needs_review'];
 function flash(text, bad = false) {
@@ -59,9 +60,10 @@ function fillHostSelect(id) {
   else if (hosts.length === 1) select.value = String(hosts[0].id);
 }
 async function reload() {
-  const [a, b, c, d, e] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts'].map(name => api(`/api/v1/${name}`)));
+  const [a, b, c, d, e, f, g] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts', 'requests', 'settings'].map(name => api(`/api/v1/${name}`)));
   users = me.role === 'administrator' ? (await api('/api/v1/users')).items : [];
-  hosts = a.items; operations = b.items; audit = c.items; groups = d.items; rollouts = e.items;
+  hosts = a.items; operations = b.items; audit = c.items; groups = d.items; rollouts = e.items; requests = f.items;
+  $('require-approval').checked = g.require_approval;
   $('host-count').textContent = hosts.length;
   $('pending-count').textContent = operations.filter(op => UNRESOLVED.includes(op.status)).length;
   $('event-count').textContent = audit.length;
@@ -75,7 +77,7 @@ async function reload() {
     tr.appendChild(td); hrows.appendChild(tr);
   }
   if (!hosts.length) hrows.appendChild(emptyRow('No real hosts enrolled yet.', 4));
-  showGroups(); showRollouts(); showUsers();
+  showGroups(); showRequests(); showRollouts(); showUsers();
   const orows = $('operation-rows'); orows.replaceChildren();
   for (const op of operations) {
     const tr = document.createElement('tr');
@@ -165,6 +167,41 @@ async function removeGroup(group) {
     await reload();
   } catch (error) { flash(error.message, true); }
 }
+const REQUEST_STATES = {waiting: 'waiting for approval', approved: 'approved', rejected: 'rejected',
+  withdrawn: 'withdrawn', expired: 'expired', failed: 'approved, but not staged'};
+function requestedChange({operation}) {
+  return describe({...operation, target: JSON.stringify(operation.target), desired: operation.desired ? 'on' : 'off'});
+}
+function requestText(request) {
+  const names = request.host_ids.map(hostLabel).join(', ');
+  return request.group_id === null ? names : `Group ${request.group_name || '(removed)'}: ${names}. Starts with ${hostLabel(request.host_id)}`;
+}
+function showRequests() {
+  $('requests').hidden = !requests.length;
+  $('request-rows').replaceChildren(...requests.slice(0, 20).map(request => {
+    const tr = document.createElement('tr'), td = document.createElement('td');
+    cell(tr, requestedChange(request)); tr.append(text('td', requestText(request), 'rule')); cell(tr, request.requested_by);
+    const state = text('td', REQUEST_STATES[request.status] + (request.decided_by && request.status !== 'withdrawn' ? ` by ${request.decided_by}` : ''));
+    if (request.detail) state.append(text('small', request.detail, 'detail'));
+    tr.append(state);
+    if (request.status === 'waiting') {
+      if (!request.own) td.append(button('Approve', () => decide(request, 'approve'), 'primary needs-operator'));
+      td.append(button(request.own ? 'Withdraw' : 'Reject', () => decide(request, 'reject'), 'secondary needs-operator'));
+    }
+    tr.append(td); return tr;
+  }));
+}
+async function decide(request, action) {
+  const what = `"${requestedChange(request)}" on ${requestText(request)}`;
+  if (action === 'approve' && !confirm(`Approve ${what}?\nRequested by ${request.requested_by}. The change is staged now and rolls back in ${Math.round(request.operation.seconds / 60)} minutes unless somebody confirms it.`)) return;
+  try {
+    await api(`/api/v1/requests/${request.id}/${action}`, 'POST');
+    flash(action === 'approve' ? 'Approved and staged. Check the host, then confirm the change under Change transactions.' : 'The request was closed. Nothing was changed.');
+  } catch (error) { flash(error.message, true); }
+  await reload();
+  if (action === 'approve') await reloadShownZone(request.host_id);
+}
+const ASKED = 'The change waits for the approval of a second person. Nothing was changed yet.';
 const PHASES = {canary: 'waiting for you to confirm the first host', ready: 'ready to continue', busy: 'changing a host',
   done: 'done', stopped: 'stopped', cancelled: 'cancelled'};
 let runningRollout = false;
@@ -204,9 +241,11 @@ async function cancelRollout(rollout) {
 async function stageOn(host, scope, path, data) {
   if (!scope) {
     const result = await api(`/api/v1/hosts/${host}/changes/${path}`, 'POST', data);
+    if (result.status === 'awaiting_approval') return ASKED;
     return `Change staged. ${result.confirmation_note}.\nConfirm before ${new Date(result.expires_at * 1000).toLocaleString()} or it will roll back.`;
   }
   const out = await api('/api/v1/rollouts', 'POST', {group_id: Number(scope), first_host_id: host, change: data});
+  if (out.status === 'awaiting_approval') return ASKED;
   if (out.phase === 'done') return 'Every host in the group already has the requested state.';
   if (out.phase === 'stopped') throw new Error(`The first host failed. ${out.hosts.find(item => item.status === 'failed')?.detail || ''}`);
   return `Change staged on ${out.hosts.find(item => item.status === 'staged').name}. Check that host, confirm the change under Change transactions, then continue the rollout.`;
@@ -493,6 +532,13 @@ $('group-form').addEventListener('submit', async (event) => {
     await api(editedGroup ? `/api/v1/groups/${editedGroup}` : '/api/v1/groups', editedGroup ? 'PUT' : 'POST', data);
     flash(`Saved the group ${data.name}.`); editGroup(null); await reload();
   } catch (error) { flash(error.message, true); }
+});
+$('require-approval').addEventListener('change', async () => {
+  try {
+    const out = await api('/api/v1/settings', 'PUT', {require_approval: $('require-approval').checked});
+    flash(out.require_approval ? 'New changes now need the approval of a second person.' : 'Changes are staged without approval again.');
+  } catch (error) { flash(error.message, true); }
+  await reload();
 });
 $('user-cancel').addEventListener('click', () => editUser(null));
 $('user-form').addEventListener('submit', async (event) => {

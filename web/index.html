@@ -89,6 +89,9 @@
           <button class="primary" type="submit">Stage SELinux change</button></form>
       </div>
     </section>
+    <section class="panel" id="requests" hidden><p class="eyebrow">APPROVALS</p><h2>Requested changes</h2><p class="muted">A second person has to approve a change before NixFence stages it. The rollback timer starts with the approval, so check the host right after it and confirm the change below. Requests expire after 24 hours.</p>
+      <div class="host-table"><table><thead><tr><th>Change</th><th>Hosts</th><th>Requested by</th><th>State</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
+    </section>
     <section class="panel" id="rollouts" hidden><p class="eyebrow">GROUP CHANGES</p><h2>Rollouts</h2><p class="muted">Check the first host and confirm its change below, then continue. Each next host is changed and confirmed only if NixFence can still reach it over a new SSH connection. The first failure stops the rollout. To try again, resolve the open change and start the same change again; hosts that already have it are skipped. Keep this page open while it runs.</p>
       <div class="host-table"><table><thead><tr><th>Change</th><th>Group</th><th>State</th><th>Hosts</th><th>Actions</th></tr></thead><tbody id="rollout-rows"></tbody></table></div>
     </section>
@@ -103,6 +106,7 @@
         <label>Role <select id="user-role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="administrator">Administrator</option></select></label>
         <label id="user-pass-label">Password (15+ characters) <input id="user-pass" type="password" minlength="15" required autocomplete="new-password"></label>
         <button class="primary" type="submit" id="user-save">Add user</button> <button class="ghost" type="button" id="user-cancel" hidden>Cancel</button></form>
+      <div class="choices"><label><input type="checkbox" id="require-approval"> Every change needs the approval of a second person</label></div>
     </section>
     <section class="panel needs-admin" id="backup"><p class="eyebrow">06 / BACKUP</p><h2>Backup and restore</h2><p class="muted">A backup holds hosts, changes, saved states and the audit trail. It has no users, passwords or keys: keep a separate copy of the <code>secrets</code> folder.</p>
       <div class="top-actions"><button type="button" class="secondary" id="backup-download">Download backup</button><button type="button" class="ghost" id="backup-restore">Restore a backup...</button><input type="file" id="backup-file" accept=".sqlite3,.bak" hidden></div>
