@@ -31,7 +31,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] One change across a group, starting with a canary host and stopping on the first failure
 - [x] Apply a policy from the offline analyzer, with a preview of every change
 
-## 0.6 — More than one administrator
+## 0.6 — More than one administrator (0.6.0-beta.1)
 
 - [x] Several users with viewer, operator and administrator roles
 - [x] Audit entries that name the user
