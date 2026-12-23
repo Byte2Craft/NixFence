@@ -54,7 +54,7 @@ jobs:
         run: |
           expected="${REF_NAME#v}"
           actual="$(docker run --rm --entrypoint python nixfence-community:security-candidate -c 'import nixfence; print(nixfence.__version__)')"
-          # The tag says 0.5.0-beta.1 where the Python version says 0.5.0b1.
+          # The tag says 0.6.0-beta.1 where the Python version says 0.6.0b1.
           if [[ "${expected/-beta./b}" != "$actual" ]]; then
             echo "Refusing mismatched tag: $expected / $actual" >&2
             exit 1
