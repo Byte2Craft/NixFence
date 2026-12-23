@@ -1,8 +1,8 @@
 """Back up and restore hosts, groups, changes, saved states and the audit trail.
 
-A backup is a SQLite file without passwords, sessions or keys. Restoring reads known
+A backup is a SQLite file without users, passwords, sessions or keys. Restoring reads known
 columns from it instead of replacing the database file, so an uploaded file cannot
-bring in its own schema, and the administrator password stays as it is.
+bring in its own schema, and users and passwords stay as they are.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def write_backup(db: Database, path: Path) -> None:
     with db.connect() as source, closing(sqlite3.connect(path)) as copy:
         source.backup(copy)
         copy.execute("PRAGMA journal_mode=DELETE")
-        for table in ("settings", "sessions", "login_failures"):
+        for table in ("settings", "sessions", "login_failures", "users"):
             copy.execute(f"DELETE FROM {table}")
         copy.commit()
         copy.execute("VACUUM")  # deleted rows would otherwise stay readable in the file

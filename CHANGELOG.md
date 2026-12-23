@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add users with a viewer, operator or administrator role. The administrator from the installation stays as the built-in account that cannot be removed.
+- The audit trail names the user who did something. Earlier entries keep the name `admin`.
+- Everyone has to sign in again after this upgrade. NixFence 0.5 and earlier refuse the upgraded database; the copy made before the upgrade is next to it, ending in `.v1.bak`.
+- Backups contain no users, and restoring one keeps the current users.
+- Signing in no longer resets the count of wrong passwords; the count expires after 15 minutes.
+
+## Unreleased
+
 - Put hosts in groups.
 - Apply one change to a group. The first host waits for the administrator; the others follow one by one and are confirmed only if they are still reachable over a new SSH connection. The first failure stops the rollout.
 - Compare a JSON policy with a zone of a host. NixFence lists the changes that would make them match, and each one is staged and confirmed like any other change. A policy that cannot be expressed exactly gets no steps.

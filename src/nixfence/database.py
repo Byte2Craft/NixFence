@@ -1,12 +1,17 @@
-"""Small local SQLite store; it holds a password hash at most, never passwords or private keys."""
+"""Small local SQLite store; it holds password hashes at most, never passwords or private keys."""
 from __future__ import annotations
 
 import json
 import sqlite3
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterator
+
+# Who the audit trail names for what the current request does.
+SYSTEM = "system"
+ACTOR: ContextVar[str] = ContextVar("actor", default=SYSTEM)
 
 UNRESOLVED = ("staging", "pending", "confirming", "reverting", "needs_review")
 SCHEMA = """
@@ -19,10 +24,19 @@ CREATE TABLE IF NOT EXISTS hosts (
     ssh_user TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'administrator')),
+    salt TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     csrf_token TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -31,7 +45,8 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS login_failures (
     address TEXT PRIMARY KEY,
     attempts INTEGER NOT NULL,
-    locked_until INTEGER NOT NULL
+    locked_until INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS operations (
     id TEXT PRIMARY KEY,
@@ -95,7 +110,7 @@ CREATE INDEX IF NOT EXISTS operations_host_status ON operations(host_id, status)
 """
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KEEP_SNAPSHOTS = 100  # per host
 
 
@@ -120,8 +135,19 @@ class Database:
         with backup:
             db.backup(backup)
         backup.close()
-        # 0 -> 1: operations no longer limit "kind" to the two kinds the first betas knew.
         db.execute("BEGIN IMMEDIATE")
+        if version < 1:
+            self._allow_new_kinds(db)
+        # 1 -> 2: sessions belong to a user. Everyone signs in again. Older releases refuse
+        # this version, because they would treat every session as the administrator's.
+        db.execute("DROP TABLE IF EXISTS sessions")
+        db.execute("DROP TABLE IF EXISTS login_failures")
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        db.commit()
+
+    @staticmethod
+    def _allow_new_kinds(db: sqlite3.Connection) -> None:
+        """0 -> 1: operations no longer limit "kind" to the two kinds the first betas knew."""
         db.execute("ALTER TABLE operations RENAME TO operations_old")
         db.execute("DROP INDEX IF EXISTS operations_host_status")
         table = next(part for part in SCHEMA.split(";") if "TABLE IF NOT EXISTS operations" in part)
@@ -130,7 +156,6 @@ class Database:
                    "status,expires_at,created_at,detail")
         db.execute(f"INSERT INTO operations ({columns}) SELECT {columns} FROM operations_old")
         db.execute("DROP TABLE operations_old")
-        db.commit()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -161,7 +186,7 @@ class Database:
 
     def audit(self, action: str, *, host_id: int | None = None, detail: dict | None = None) -> None:
         self.execute("INSERT INTO audit (created_at, actor, action, host_id, detail) VALUES (?,?,?,?,?)",
-                     (int(time.time()), "admin", action, host_id, json.dumps(detail or {}, sort_keys=True)))
+                     (int(time.time()), ACTOR.get(), action, host_id, json.dumps(detail or {}, sort_keys=True)))
 
     def unresolved(self, host_id: int) -> bool:
         return self.one(f"SELECT id FROM operations WHERE host_id=? AND status IN {UNRESOLVED}",

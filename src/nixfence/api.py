@@ -25,9 +25,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__, drift, rollout
 from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
-from .database import Database
+from .database import ACTOR, SYSTEM, Database
 from .engine import analyze_policy
-from .passwords import password_matches, set_password
+from .passwords import ROLES, authenticate, built_in, new_hash, set_password
 from .models import FirewallPolicy, PolicyAnalysis
 from .plan import preview
 from .remote import (ChangeError, RemoteError, call, confirm_change, expire_operations,
@@ -50,6 +50,17 @@ class Login(Strict):
 class PasswordChange(Strict):
     current: str = Field(min_length=1, max_length=1024)
     new: str = Field(min_length=15, max_length=1024)
+
+
+class UserCreate(Strict):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$")
+    role: Literal["viewer", "operator", "administrator"]
+    password: str = Field(min_length=15, max_length=1024)
+
+
+class UserChange(Strict):
+    role: Literal["viewer", "operator", "administrator"] | None = None
+    password: str | None = Field(default=None, min_length=15, max_length=1024)
 
 
 class AcceptState(Strict):
@@ -161,16 +172,26 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    def session(request: Request) -> dict:
+    def find_session(request: Request) -> dict:
         token = request.cookies.get("nixfence_session", "")
         if not token or len(token) > 256:
             raise HTTPException(401, "Authentication required")
-        row = db.one("SELECT token_hash,csrf_token,expires_at FROM sessions WHERE token_hash=?", (_hash(token),))
+        # The role is read on every request, so a change applies to open sessions at once.
+        row = db.one("SELECT token_hash,csrf_token,expires_at,user_id,name,role FROM sessions "
+                     "LEFT JOIN users ON users.id=user_id WHERE token_hash=?", (_hash(token),))
         if not row or row["expires_at"] < time.time():
             raise HTTPException(401, "Session expired")
+        if row["user_id"] is None:
+            row.update(name=settings.admin_user, role=built_in(settings)["role"])
         return row
 
-    def write_session(request: Request, user: dict = Depends(session),
+    async def session(request: Request) -> dict:
+        # Not a plain function: a context variable set in a worker thread would not reach the endpoint.
+        user = await run_in_threadpool(find_session, request)
+        ACTOR.set(user["name"])
+        return user
+
+    async def write_session(request: Request, user: dict = Depends(session),
                       x_csrf_token: str | None = Header(default=None)) -> dict:
         if not x_csrf_token or not secrets.compare_digest(x_csrf_token, user["csrf_token"]):
             raise HTTPException(403, "Missing or invalid CSRF token")
@@ -178,6 +199,20 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         if origin and origin.rstrip("/") != settings.allowed_origin:
             raise HTTPException(403, "Origin not allowed")
         return user
+
+    def allow(user: dict, role: str) -> dict:
+        if ROLES.index(user["role"]) < ROLES.index(role):
+            raise HTTPException(403, f"This needs the {role} role")
+        return user
+
+    async def operator(user: dict = Depends(write_session)) -> dict:
+        return allow(user, "operator")
+
+    async def administrator(user: dict = Depends(write_session)) -> dict:
+        return allow(user, "administrator")
+
+    async def administrator_read(user: dict = Depends(session)) -> dict:
+        return allow(user, "administrator")
 
     def load_host(host_id: int) -> Host:
         row = db.one("SELECT * FROM hosts WHERE id=?", (host_id,))
@@ -193,21 +228,23 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def health():
         return {"status": "ok", "edition": "community", "version": __version__}
 
-    def check_password(request: Request, password: str, username: str = settings.admin_user) -> None:
+    def check_password(request: Request, username: str, password: str) -> dict:
         """Refuse wrong credentials, and lock the address out after repeated failures."""
         ip = request.client.host if request.client else "unknown"
         now = int(time.time())
-        attempt = db.one("SELECT attempts, locked_until FROM login_failures WHERE address=?", (ip,))
+        attempt = db.one("SELECT * FROM login_failures WHERE address=?", (ip,))
         if attempt and attempt["locked_until"] > now:
             raise HTTPException(429, "Too many login attempts; try later")
-        good_user = secrets.compare_digest(username.encode(), settings.admin_user.encode())
-        if not (password_matches(db, settings, password) and good_user):
-            count = (attempt["attempts"] if attempt and attempt["locked_until"] == 0 else 0) + 1
+        user = authenticate(db, settings, username, password)
+        if not user:
+            # Signing in does not reset the count, or a user could go on guessing the password of another one.
+            recent = attempt and attempt["locked_until"] == 0 and attempt["last_at"] > now - 900
+            count = (attempt["attempts"] if recent else 0) + 1
             lock = now + 300 if count >= 5 else 0
-            db.execute("INSERT OR REPLACE INTO login_failures (address, attempts, locked_until) VALUES (?,?,?)",
-                       (ip, count, lock))
+            db.execute("INSERT OR REPLACE INTO login_failures (address, attempts, locked_until, last_at) "
+                       "VALUES (?,?,?,?)", (ip, count, lock, now))
             raise HTTPException(401, "Invalid credentials")
-        db.execute("DELETE FROM login_failures WHERE address=?", (ip,))
+        return user
 
     @app.post("/api/auth/login")
     def login(data: Login, request: Request, response: Response):
@@ -215,33 +252,34 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         if origin and origin.rstrip("/") != settings.allowed_origin:
             raise HTTPException(403, "Origin not allowed")
         now = int(time.time())
-        check_password(request, data.password, data.username)
+        user = check_password(request, data.username, data.password)
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         expires = now + settings.session_hours * 3600
-        db.execute("INSERT INTO sessions (token_hash,csrf_token,expires_at) VALUES (?,?,?)",
-                   (_hash(token), csrf, expires))
+        db.execute("INSERT INTO sessions (token_hash,csrf_token,expires_at,user_id) VALUES (?,?,?,?)",
+                   (_hash(token), csrf, expires, user["id"]))
         db.execute("DELETE FROM sessions WHERE expires_at<?", (now,))
         response.set_cookie("nixfence_session", token, max_age=settings.session_hours * 3600,
                             httponly=True, secure=settings.cookie_secure, samesite="strict", path="/")
+        ACTOR.set(user["name"])
         db.audit("login_success")
-        return {"username": settings.admin_user, "csrf": csrf, "expires_at": expires}
+        return {"username": user["name"], "role": user["role"], "csrf": csrf, "expires_at": expires}
 
     @app.get("/api/auth/session")
     def me(user: dict = Depends(session)):
-        return {"username": settings.admin_user, "csrf": user["csrf_token"],
+        return {"username": user["name"], "role": user["role"], "csrf": user["csrf_token"],
                 "expires_at": user["expires_at"]}
 
     @app.post("/api/auth/password")
     def change_password(data: PasswordChange, request: Request, user: dict = Depends(write_session)):
         try:
-            check_password(request, data.current)
+            check_password(request, user["name"], data.current)
         except HTTPException as exc:
             # 401 would tell the panel that the session ended.
             raise HTTPException(429 if exc.status_code == 429 else 403,
                                 "Current password is wrong" if exc.status_code == 401 else exc.detail) from exc
-        set_password(db, settings, data.new)
-        db.execute("DELETE FROM sessions WHERE token_hash<>?", (user["token_hash"],))
+        set_password(db, settings, user["user_id"], data.new)
+        db.execute("DELETE FROM sessions WHERE user_id IS ? AND token_hash<>?", (user["user_id"], user["token_hash"]))
         db.audit("password_changed")
         return {"status": "changed"}
 
@@ -253,6 +291,50 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         db.audit("logout")
         return {"status": "signed_out"}
 
+    @app.get("/api/v1/users")
+    def users(_user: dict = Depends(administrator_read)):
+        return {"items": [{**built_in(settings), "created_at": None},
+                          *db.rows("SELECT id,name,role,created_at FROM users ORDER BY name")]}
+
+    @app.post("/api/v1/users", status_code=201)
+    def add_user(data: UserCreate, _user: dict = Depends(administrator)):
+        if data.name.lower() in (settings.admin_user.lower(), SYSTEM):
+            raise HTTPException(409, "This name is reserved")
+        try:
+            ident = db.execute("INSERT INTO users (name,role,salt,hash,created_at) VALUES (?,?,?,?,?)",
+                               (data.name, data.role, *new_hash(data.password), int(time.time())))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "The user name is taken") from exc
+        db.audit("user_added", detail={"id": ident, "name": data.name, "role": data.role})
+        return {"id": ident}
+
+    def other_user(user_id: int, me: dict) -> dict:
+        row = db.one("SELECT id,name,role FROM users WHERE id=?", (user_id,))
+        if not row:
+            raise HTTPException(404, "User not found")
+        if user_id == me["user_id"]:
+            raise HTTPException(409, "Another administrator has to change your account")
+        return row
+
+    @app.put("/api/v1/users/{user_id}")
+    def change_user(user_id: int, data: UserChange, me: dict = Depends(administrator)):
+        row = other_user(user_id, me)
+        if data.role:
+            db.execute("UPDATE users SET role=? WHERE id=?", (data.role, user_id))
+        if data.password:
+            set_password(db, settings, user_id, data.password)
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        db.audit("user_changed", detail={"id": user_id, "name": row["name"], "role": data.role or row["role"],
+                                         "password_reset": bool(data.password)})
+        return {"status": "changed"}
+
+    @app.delete("/api/v1/users/{user_id}")
+    def remove_user(user_id: int, me: dict = Depends(administrator)):
+        row = other_user(user_id, me)
+        db.execute("DELETE FROM users WHERE id=?", (user_id,))  # with the sessions
+        db.audit("user_removed", detail={"id": user_id, "name": row["name"]})
+        return {"status": "removed"}
+
     @app.get("/api/v1/about")
     def about(_user: dict = Depends(session)):
         return {"product": "NixFence", "brand": "Byte2craft", "edition": "Community",
@@ -260,7 +342,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
                                  "audit trail", "detection of changes made outside NixFence", "offline policy analysis", "policy preview for a host"],
-                "limitations": ["single-admin", "one open change per host",
+                "limitations": ["one open change per host",
                                 "no cross-distribution production validation yet"]}
 
     @app.get("/api/v1/hosts")
@@ -269,7 +351,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "note": "Real hosts only; no synthetic inventory"}
 
     @app.post("/api/v1/hosts", status_code=201)
-    def add_host(data: HostCreate, _user: dict = Depends(write_session)):
+    def add_host(data: HostCreate, _user: dict = Depends(administrator)):
         h = Host(None, data.name, data.address, data.ssh_port, data.ssh_user)
         try:
             h.validate()
@@ -290,7 +372,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {"id": ident, "inspection": info}
 
     @app.delete("/api/v1/hosts/{host_id}")
-    def remove_host(host_id: int, force: bool = False, _user: dict = Depends(write_session)):
+    def remove_host(host_id: int, force: bool = False, _user: dict = Depends(administrator)):
         h = load_host(host_id)
         try:
             db.remove_host(host_id, force=force)
@@ -336,7 +418,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             raise HTTPException(502, str(exc)) from exc
 
     @app.post("/api/v1/hosts/{host_id}/drift/accept")
-    def accept_drift(host_id: int, data: AcceptState, _user: dict = Depends(write_session)):
+    def accept_drift(host_id: int, data: AcceptState, _user: dict = Depends(operator)):
         h = load_host(host_id)
         try:
             return drift.accept(db, h, ssh_factory(h), data.digest)
@@ -368,15 +450,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             raise HTTPException(502, str(exc)) from exc
 
     @app.post("/api/v1/hosts/{host_id}/changes/firewall")
-    def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(write_session)):
+    def change_firewall(host_id: int, data: FirewallChange, _user: dict = Depends(operator)):
         return stage(host_id, data)
 
     @app.post("/api/v1/hosts/{host_id}/changes/service")
-    def change_service(host_id: int, data: ServiceChange, _user: dict = Depends(write_session)):
+    def change_service(host_id: int, data: ServiceChange, _user: dict = Depends(operator)):
         return stage(host_id, data)
 
     @app.post("/api/v1/hosts/{host_id}/changes/selinux")
-    def change_selinux(host_id: int, data: SELinuxChange, _user: dict = Depends(write_session)):
+    def change_selinux(host_id: int, data: SELinuxChange, _user: dict = Depends(operator)):
         return stage(host_id, data)
 
     def load_group(group_id: int) -> dict:
@@ -398,16 +480,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {"items": db.groups()}
 
     @app.post("/api/v1/groups", status_code=201)
-    def add_group(data: GroupData, _user: dict = Depends(write_session)):
+    def add_group(data: GroupData, _user: dict = Depends(administrator)):
         return save_group(None, data)
 
     @app.put("/api/v1/groups/{group_id}")
-    def change_group(group_id: int, data: GroupData, _user: dict = Depends(write_session)):
+    def change_group(group_id: int, data: GroupData, _user: dict = Depends(administrator)):
         load_group(group_id)
         return save_group(group_id, data)
 
     @app.delete("/api/v1/groups/{group_id}")
-    def remove_group(group_id: int, _user: dict = Depends(write_session)):
+    def remove_group(group_id: int, _user: dict = Depends(administrator)):
         group = load_group(group_id)
         db.execute("DELETE FROM host_groups WHERE id=?", (group_id,))
         db.audit("group_removed", detail={"id": group_id, "name": group["name"]})
@@ -426,20 +508,21 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     @app.get("/api/v1/rollouts")
     def rollouts(_user: dict = Depends(session)):
         expire_operations(db)
+        ACTOR.set(SYSTEM)  # looking at a rollout may record that it ended
         rows = db.rows("SELECT id FROM rollouts ORDER BY id DESC LIMIT 20")
         return {"items": [rollout.view(db, row["id"]) for row in rows]}
 
     @app.post("/api/v1/rollouts", status_code=201)
-    def start_rollout(data: RolloutCreate, _user: dict = Depends(write_session)):
+    def start_rollout(data: RolloutCreate, _user: dict = Depends(operator)):
         return on_rollout(rollout.start, connect, group=load_group(data.group_id), canary=data.first_host_id,
                           **_operation(data.change))
 
     @app.post("/api/v1/rollouts/{rollout_id}/next")
-    def advance_rollout(rollout_id: int, _user: dict = Depends(write_session)):
+    def advance_rollout(rollout_id: int, _user: dict = Depends(operator)):
         return on_rollout(rollout.advance, connect, rollout_id)
 
     @app.post("/api/v1/rollouts/{rollout_id}/cancel")
-    def cancel_rollout(rollout_id: int, _user: dict = Depends(write_session)):
+    def cancel_rollout(rollout_id: int, _user: dict = Depends(operator)):
         return on_rollout(rollout.cancel, rollout_id)
 
     @app.get("/api/v1/operations")
@@ -461,15 +544,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             raise HTTPException(502, str(exc)) from exc
 
     @app.post("/api/v1/operations/{operation_id}/confirm")
-    def confirm(operation_id: str, _user: dict = Depends(write_session)):
+    def confirm(operation_id: str, _user: dict = Depends(operator)):
         return on_operation(confirm_change, operation_id)
 
     @app.post("/api/v1/operations/{operation_id}/revert")
-    def revert(operation_id: str, _user: dict = Depends(write_session)):
+    def revert(operation_id: str, _user: dict = Depends(operator)):
         return on_operation(revert_change, operation_id)
 
     @app.post("/api/v1/operations/{operation_id}/verify")
-    def verify(operation_id: str, _user: dict = Depends(write_session)):
+    def verify(operation_id: str, _user: dict = Depends(operator)):
         return on_operation(verify_change, operation_id)
 
     @app.get("/api/v1/audit")
@@ -505,7 +588,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             return Path(handle.name)
 
     @app.get("/api/v1/backup")
-    def backup(_user: dict = Depends(session)):
+    def backup(_user: dict = Depends(administrator_read)):
         path = temporary_file()
         try:
             write_backup(db, path)
@@ -518,7 +601,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                             background=BackgroundTask(path.unlink, missing_ok=True))
 
     @app.post("/api/v1/restore")
-    async def restore(request: Request, _user: dict = Depends(write_session)):
+    async def restore(request: Request, _user: dict = Depends(administrator)):
         path = temporary_file()
         try:
             size = 0

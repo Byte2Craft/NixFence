@@ -5,7 +5,8 @@
 ## Controls included
 
 - SSH requires previously pinned host keys and key-based login; there is no option to trust an unknown host automatically.
-- Browser UI has a single administrator, HTTP-only cookie session, CSRF token and strict origin checking for write requests.
+- Users have a viewer, operator or administrator role. The server checks it on every request, so a changed role or a removed user takes effect at once.
+- The browser UI uses an HTTP-only cookie session, a CSRF token and strict origin checking for write requests.
 - The SSH user may run only the root-owned host helper through sudo. The helper accepts no commands, paths or scripts.
 - A change is never executed before the host has saved the original state and activated a transient systemd rollback timer.
 - The helper restores and verifies the old runtime and permanent state for the specified firewalld port, without reloading unrelated zones or rules. A failed rollback is retried.
@@ -21,7 +22,8 @@
 - Automated tests run on Rocky 9 and AlmaLinux 9, in containers and in full VMs with SELinux enforcing. They cover an unreachable controller, a stopped firewalld and power loss halfway through a confirmation. RHEL 9 itself has not been tested.
 - State changes by another administrator during an open transaction may conflict with the rollback.
 - Remote OS crash, stopped firewalld, systemd failure or host compromise can invalidate safety assumptions.
-- No production authorization model beyond one administrator; protect the local API and secret mounts.
+- Roles apply to the whole installation, not to single hosts or groups. There is no single sign-on or two-factor sign-in; protect the local API and secret mounts.
+- Wrong passwords are counted per network address. Behind a reverse proxy everyone shares one address, so one person can lock everybody out for five minutes.
 
 ## VM test scenario
 

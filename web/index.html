@@ -12,8 +12,8 @@
     <div class="brand-icon">N<span>F</span></div>
     <p class="eyebrow">BYTE2CRAFT / COMMUNITY</p>
     <h1>Sign in to NixFence</h1>
-    <p class="muted">Self-hosted Linux security operations. Use the administrator password generated during bootstrap.</p>
-    <label>Administrator <input id="login-user" value="admin" autocomplete="username" required></label>
+    <p class="muted">Self-hosted Linux security operations. The first administrator uses the password generated during bootstrap.</p>
+    <label>User name <input id="login-user" value="admin" autocomplete="username" required></label>
     <label>Password <input id="login-pass" type="password" autocomplete="current-password" required></label>
     <button type="submit" class="primary">Sign in</button>
     <p id="login-error" class="error" role="alert"></p>
@@ -28,8 +28,9 @@
     <a href="#firewall" class="nav-item">▤ &nbsp; firewalld</a>
     <a href="#selinux" class="nav-item">◉ &nbsp; SELinux</a>
     <a href="#activity" class="nav-item">▧ &nbsp; Change activity</a>
-    <a href="#backup" class="nav-item">▣ &nbsp; Backup</a>
-    <div class="sidebar-bottom"><div class="status-indicator"><i></i> Connected to local API</div><p>Single-administrator beta<br>RHEL-compatible Linux 9 only</p>
+    <a href="#users" class="nav-item needs-admin">♙ &nbsp; Users</a>
+    <a href="#backup" class="nav-item needs-admin">▣ &nbsp; Backup</a>
+    <div class="sidebar-bottom"><div class="status-indicator"><i></i> Connected to local API</div><p>Signed in as <strong id="who"></strong><br>RHEL-compatible Linux 9 only</p>
       <a href="https://github.com/Byte2Craft/NixFence" target="_blank" rel="noopener noreferrer">GitHub source ↗</a>
     </div>
   </aside>
@@ -46,13 +47,13 @@
     <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewalld and SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
     <section class="stats"><div class="stat"><span>Enrolled hosts</span><strong id="host-count">0</strong><small>Verified SSH only</small></div><div class="stat"><span>Pending changes</span><strong id="pending-count">0</strong><small>Require confirmation</small></div><div class="stat"><span>Recent actions</span><strong id="event-count">0</strong><small>Local audit trail</small></div></section>
     <section class="panel" id="inventory"><div class="section-top"><div><p class="eyebrow">01 / HOST MANAGEMENT</p><h2>Managed Linux hosts</h2><p class="muted">Add a host only after pinning its SSH host key in the NixFence known_hosts file.</p></div><button id="load-hosts" class="secondary">Reload list</button></div>
-      <form id="host-form" class="form-grid"><label>Host label <input id="host-name" placeholder="web-01" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
+      <form id="host-form" class="form-grid needs-admin"><label>Host label <input id="host-name" placeholder="web-01" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
       <label>IP or DNS name <input id="host-address" placeholder="192.0.2.10" required></label><label>SSH user <input id="host-user" placeholder="nixfence" required></label>
       <label>SSH port <input id="host-port" type="number" min="1" max="65535" value="22" required></label><button class="primary" type="submit">Verify & enroll host</button></form>
       <div class="host-table"><table><thead><tr><th>Host</th><th>Address</th><th>SSH</th><th>Actions</th></tr></thead><tbody id="host-rows"><tr><td colspan="4" class="muted">No hosts enrolled yet.</td></tr></tbody></table></div>
       <h3>Host groups</h3><p class="muted">Use a group to make one change on several hosts, starting with one of them.</p>
       <div class="host-table"><table><thead><tr><th>Group</th><th>Hosts</th><th>Actions</th></tr></thead><tbody id="group-rows"></tbody></table></div>
-      <form id="group-form" class="fields"><label>Group name <input id="group-name" placeholder="web-servers" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64"></label>
+      <form id="group-form" class="fields needs-admin"><label>Group name <input id="group-name" placeholder="web-servers" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64"></label>
         <div id="group-hosts" class="choices"></div>
         <button class="primary" type="submit" id="group-save">Create group</button> <button class="ghost" type="button" id="group-cancel" hidden>Cancel</button></form>
     </section>
@@ -62,16 +63,16 @@
         <button type="button" class="secondary" id="inspect-host">Load firewall state</button>
         <p id="host-summary" class="muted">No host loaded.</p>
         <div id="drift" class="drift" hidden><strong id="drift-title"></strong><ul id="drift-list"></ul>
-          <button type="button" class="secondary" id="drift-accept">Accept as expected state</button></div>
+          <button type="button" class="secondary needs-operator" id="drift-accept">Accept as expected state</button></div>
         <details id="history" class="history" hidden><summary>Compare saved states</summary>
           <div class="form-row"><label>From <select id="history-old"></select></label><label>To <select id="history-new"></select></label></div>
           <ul id="history-list"></ul></details>
         <div class="host-table"><table><thead><tr><th>Rule</th><th>Now</th><th>After reboot</th><th>Actions</th></tr></thead><tbody id="port-rows"><tr><td colspan="4" class="muted">Load a host to see what it allows.</td></tr></tbody></table></div>
-        <div class="fields"><label>Apply changes to <select id="fw-scope" class="scope"></select></label><label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label></div>
-        <form id="firewall-form" class="fields"><h3>Open a port</h3><div class="form-row"><label>Port or range <input id="fw-port" pattern="\s*\d{1,5}\s*(-\s*\d{1,5}\s*)?" placeholder="8443 or 8000-8010" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>
+        <div class="fields needs-operator"><label>Apply changes to <select id="fw-scope" class="scope"></select></label><label>Automatic rollback after <select id="fw-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label></div>
+        <form id="firewall-form" class="fields needs-operator"><h3>Open a port</h3><div class="form-row"><label>Port or range <input id="fw-port" pattern="\s*\d{1,5}\s*(-\s*\d{1,5}\s*)?" placeholder="8443 or 8000-8010" required></label><label>Protocol <select id="fw-protocol"><option>tcp</option><option>udp</option></select></label></div>
           <label>Only from this network (optional) <input id="fw-source" placeholder="10.0.0.0/8"></label>
           <button class="primary" type="submit">Stage port</button></form>
-        <form id="service-form" class="fields"><h3>Allow a service</h3><label>firewalld service <input id="fw-service" list="service-options" placeholder="https" required><datalist id="service-options"></datalist></label>
+        <form id="service-form" class="fields needs-operator"><h3>Allow a service</h3><label>firewalld service <input id="fw-service" list="service-options" placeholder="https" required><datalist id="service-options"></datalist></label>
           <button class="primary" type="submit">Stage service</button></form>
         <div class="fields" id="policy"><h3>Compare with a policy</h3><p class="muted">Choose a JSON policy file to see which changes would make this zone match it. Nothing is changed until you stage a step.</p>
           <input type="file" id="policy-file" accept=".json" aria-label="Policy file">
@@ -81,7 +82,7 @@
       <div class="panel" id="selinux"><p class="eyebrow">03 / SELINUX</p><h2>SELinux booleans</h2><p class="muted">Read real booleans and toggle one with an independent rollback timer. Staging changes the runtime value; confirmation also saves it across reboots, which can take up to a minute.</p>
         <label>Selected host <select class="host-select" id="selinux-host"><option value="">Select a host</option></select></label>
         <button type="button" class="secondary" id="load-booleans">Load live SELinux booleans</button>
-        <form id="selinux-form" class="fields"><label>SELinux boolean <input list="boolean-list" id="boolean-name" placeholder="httpd_can_network_connect" required><datalist id="boolean-list"></datalist></label>
+        <form id="selinux-form" class="fields needs-operator"><label>SELinux boolean <input list="boolean-list" id="boolean-name" placeholder="httpd_can_network_connect" required><datalist id="boolean-list"></datalist></label>
           <label>Requested state <select id="boolean-value"><option value="true">On</option><option value="false">Off</option></select></label>
           <label>Apply the change to <select id="boolean-scope" class="scope"></select></label>
           <label>Automatic rollback after <select id="boolean-timeout"><option value="180">3 minutes</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option></select></label>
@@ -94,9 +95,16 @@
     <section class="panel" id="activity"><div class="section-top"><div><p class="eyebrow">04 / SAFETY CONTROLS</p><h2>Change transactions</h2><p class="muted">Confirm a change before its timer expires, or revert it. After the deadline NixFence asks the host for the real outcome; a rollback is never assumed.</p></div></div>
       <div class="host-table"><table><thead><tr><th>Operation</th><th>Host</th><th>State</th><th>Deadline</th><th>Actions</th></tr></thead><tbody id="operation-rows"><tr><td colspan="5" class="muted">No operations yet.</td></tr></tbody></table></div>
       <div class="section-top"><h3>Audit trail</h3><button type="button" class="secondary" id="export-audit">Export CSV</button></div>
-      <div class="host-table"><table><thead><tr><th>Time</th><th>Event</th><th>Host ID</th><th>Metadata</th></tr></thead><tbody id="audit-rows"><tr><td colspan="4" class="muted">No activity yet.</td></tr></tbody></table></div>
+      <div class="host-table"><table><thead><tr><th>Time</th><th>User</th><th>Event</th><th>Host ID</th><th>Metadata</th></tr></thead><tbody id="audit-rows"><tr><td colspan="5" class="muted">No activity yet.</td></tr></tbody></table></div>
     </section>
-    <section class="panel" id="backup"><p class="eyebrow">05 / BACKUP</p><h2>Backup and restore</h2><p class="muted">A backup holds hosts, changes, saved states and the audit trail. It has no passwords or keys: keep a separate copy of the <code>secrets</code> folder.</p>
+    <section class="panel needs-admin" id="users"><p class="eyebrow">05 / ACCESS</p><h2>Users</h2><p class="muted">Viewers can look at everything here except users and backups. Operators can also change hosts and confirm changes. Administrators can also manage hosts, groups, users and backups. The built-in administrator cannot be removed.</p>
+      <div class="host-table"><table><thead><tr><th>User</th><th>Role</th><th>Actions</th></tr></thead><tbody id="user-rows"></tbody></table></div>
+      <form id="user-form" class="form-grid" autocomplete="off"><label>User name <input id="user-name" required pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]*" maxlength="64" autocomplete="off"></label>
+        <label>Role <select id="user-role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="administrator">Administrator</option></select></label>
+        <label id="user-pass-label">Password (15+ characters) <input id="user-pass" type="password" minlength="15" required autocomplete="new-password"></label>
+        <button class="primary" type="submit" id="user-save">Add user</button> <button class="ghost" type="button" id="user-cancel" hidden>Cancel</button></form>
+    </section>
+    <section class="panel needs-admin" id="backup"><p class="eyebrow">06 / BACKUP</p><h2>Backup and restore</h2><p class="muted">A backup holds hosts, changes, saved states and the audit trail. It has no users, passwords or keys: keep a separate copy of the <code>secrets</code> folder.</p>
       <div class="top-actions"><button type="button" class="secondary" id="backup-download">Download backup</button><button type="button" class="ghost" id="backup-restore">Restore a backup...</button><input type="file" id="backup-file" accept=".sqlite3,.bak" hidden></div>
     </section>
     <footer>Built for engineers. Crafted by <a href="https://byte2craft.com/nixfence/" target="_blank" rel="noopener noreferrer">Byte2craft</a>. NixFence Community is Apache-2.0 open source.</footer>

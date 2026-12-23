@@ -7,6 +7,9 @@ let audit = [];
 let groups = [];
 let rollouts = [];
 let editedGroup = null;
+let users = [];
+let editedUser = null;
+let me = {};
 const autoChecked = new Set();
 const UNRESOLVED = ['pending', 'staging', 'confirming', 'reverting', 'needs_review'];
 function flash(text, bad = false) {
@@ -31,6 +34,10 @@ async function api(path, method = 'GET', data = null) {
   }
   return payload;
 }
+function signedIn(auth) {
+  csrf = auth.csrf; me = auth; $('who').textContent = `${auth.username} (${auth.role})`;
+  document.body.className = `role-${auth.role}`; showApp();
+}
 function showLogin() { csrf = null; $('app').hidden = true; $('auth-screen').hidden = false; }
 function showApp() { $('auth-screen').hidden = true; $('app').hidden = false; }
 function text(tag, value, className) {
@@ -53,6 +60,7 @@ function fillHostSelect(id) {
 }
 async function reload() {
   const [a, b, c, d, e] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts'].map(name => api(`/api/v1/${name}`)));
+  users = me.role === 'administrator' ? (await api('/api/v1/users')).items : [];
   hosts = a.items; operations = b.items; audit = c.items; groups = d.items; rollouts = e.items;
   $('host-count').textContent = hosts.length;
   $('pending-count').textContent = operations.filter(op => UNRESOLVED.includes(op.status)).length;
@@ -63,11 +71,11 @@ async function reload() {
     const tr = document.createElement('tr'); cell(tr, h.name); cell(tr, h.address);
     cell(tr, `${h.ssh_user}@${h.ssh_port}`);
     const td = document.createElement('td');
-    td.append(button('Open', () => inspectHost(h.id)), button('Remove', () => removeHost(h)));
+    td.append(button('Open', () => inspectHost(h.id)), button('Remove', () => removeHost(h), 'secondary needs-admin'));
     tr.appendChild(td); hrows.appendChild(tr);
   }
   if (!hosts.length) hrows.appendChild(emptyRow('No real hosts enrolled yet.', 4));
-  showGroups(); showRollouts();
+  showGroups(); showRollouts(); showUsers();
   const orows = $('operation-rows'); orows.replaceChildren();
   for (const op of operations) {
     const tr = document.createElement('tr');
@@ -76,10 +84,10 @@ async function reload() {
     if (op.detail) state.append(text('small', op.detail, 'detail'));
     tr.append(state); cell(tr, deadline(op));
     const td = document.createElement('td');
-    if (op.status === 'pending') td.append(button('Confirm', () => operationAction(op.id, 'confirm'), 'primary'));
+    if (op.status === 'pending') td.append(button('Confirm', () => operationAction(op.id, 'confirm'), 'primary needs-operator'));
     if (UNRESOLVED.includes(op.status)) {
-      td.append(button('Revert', () => operationAction(op.id, 'revert')));
-      if (op.status !== 'pending') td.append(button('Check host', () => operationAction(op.id, 'verify')));
+      td.append(button('Revert', () => operationAction(op.id, 'revert'), 'secondary needs-operator'));
+      if (op.status !== 'pending') td.append(button('Check host', () => operationAction(op.id, 'verify'), 'secondary needs-operator'));
     }
     tr.appendChild(td); orows.appendChild(tr);
   }
@@ -88,16 +96,16 @@ async function reload() {
   for (const event of audit.slice(0, 50)) {
     const tr = document.createElement('tr');
     cell(tr, new Date(event.created_at * 1000).toLocaleString());
-    cell(tr, event.action); cell(tr, event.host_id ?? '—'); cell(tr, event.detail);
+    cell(tr, event.actor); cell(tr, event.action); cell(tr, event.host_id ?? '—'); cell(tr, event.detail);
     ar.appendChild(tr);
   }
-  if (!audit.length) ar.appendChild(emptyRow('No audit events yet.', 4));
+  if (!audit.length) ar.appendChild(emptyRow('No audit events yet.', 5));
 }
 function showGroups() {
   $('group-rows').replaceChildren(...groups.map(group => {
     const tr = document.createElement('tr'), td = document.createElement('td');
     cell(tr, group.name); tr.append(text('td', group.host_ids.map(hostLabel).join(', ') || 'No hosts', 'rule'));
-    td.append(button('Edit', () => editGroup(group)), button('Remove', () => removeGroup(group)));
+    td.append(button('Edit', () => editGroup(group), 'secondary needs-admin'), button('Remove', () => removeGroup(group), 'secondary needs-admin'));
     tr.append(td); return tr;
   }));
   if (!groups.length) $('group-rows').append(emptyRow('No groups yet.', 3));
@@ -114,6 +122,32 @@ function showGroups() {
       ...groups.map(group => new Option(`Group ${group.name}, starting with the selected host`, String(group.id))));
     $(id).value = groups.some(group => String(group.id) === kept) ? kept : '';
   }
+}
+function showUsers() {
+  $('user-rows').replaceChildren(...users.map(user => {
+    const tr = document.createElement('tr'), td = document.createElement('td');
+    cell(tr, user.name); cell(tr, user.role);
+    if (user.id === null) td.textContent = 'Built in';
+    else if (user.name === me.username) td.textContent = 'You';
+    else td.append(button('Edit', () => editUser(user)), button('Remove', () => removeUser(user)));
+    tr.append(td); return tr;
+  }));
+}
+function editUser(user) {
+  editedUser = user; $('user-form').reset();
+  $('user-name').value = user ? user.name : ''; $('user-name').disabled = Boolean(user);
+  $('user-role').value = user ? user.role : 'viewer';
+  $('user-pass').required = !user; $('user-pass').placeholder = user ? 'Empty keeps the current one' : '';
+  $('user-save').textContent = user ? 'Save user' : 'Add user';
+  $('user-cancel').hidden = !user;
+}
+async function removeUser(user) {
+  if (!confirm(`Remove the user ${user.name}? Their sessions end now. The audit trail keeps their name.`)) return;
+  try {
+    await api(`/api/v1/users/${user.id}`, 'DELETE');
+    if (editedUser?.id === user.id) editUser(null);
+    await reload(); flash(`Removed the user ${user.name}.`);
+  } catch (error) { flash(error.message, true); }
 }
 function tickedHosts() { return [...$('group-hosts').querySelectorAll('input:checked')].map(box => Number(box.value)); }
 function editGroup(group) {
@@ -141,8 +175,8 @@ function showRollouts() {
     cell(tr, describe(rollout)); cell(tr, rollout.group_name); cell(tr, PHASES[rollout.phase]);
     list.append(...rollout.hosts.map(host => text('li', `${host.name}: ${host.status}${host.detail ? ` (${host.detail})` : ''}`, 'rule')));
     names.className = 'rule'; names.append(list); tr.append(names);
-    if (rollout.phase === 'ready' && !runningRollout) td.append(button('Continue', () => continueRollout(rollout), 'primary'));
-    if (['canary', 'ready'].includes(rollout.phase)) td.append(button('Cancel', () => cancelRollout(rollout)));
+    if (rollout.phase === 'ready' && !runningRollout) td.append(button('Continue', () => continueRollout(rollout), 'primary needs-operator'));
+    if (['canary', 'ready'].includes(rollout.phase)) td.append(button('Cancel', () => cancelRollout(rollout), 'secondary needs-operator'));
     tr.append(td); return tr;
   }));
 }
@@ -258,7 +292,7 @@ async function previewPolicy() {
       const tr = document.createElement('tr'), td = document.createElement('td');
       tr.append(text('td', `${step.allow ? 'Allow' : 'Remove'} ${ruleName(step)}`, 'rule'));
       // One at a time and in order: access is opened before something else is closed.
-      if (index === 0) td.append(button('Stage', () => stageFirewall(step), 'primary')); else td.textContent = 'later';
+      if (index === 0) td.append(button('Stage', () => stageFirewall(step), 'primary needs-operator')); else td.textContent = 'later';
       tr.append(td); return tr;
     }));
     $('policy-rows').closest('.host-table').hidden = !steps.length;
@@ -355,7 +389,7 @@ async function loadZone(id) {
       const target = toTarget(entry), tr = document.createElement('tr'), td = document.createElement('td');
       tr.append(text('td', target ? ruleName(target) : entry, 'rule'));
       cell(tr, list.runtime.includes(entry) ? 'yes' : 'no'); cell(tr, list.permanent.includes(entry) ? 'yes' : 'no');
-      if (target) td.append(button('Remove', () => stageFirewall({zone, ...target, allow: false})));
+      if (target) td.append(button('Remove', () => stageFirewall({zone, ...target, allow: false}), 'secondary needs-operator'));
       tr.append(td); rows.push(tr);
     }
   }
@@ -405,7 +439,7 @@ $('login-form').addEventListener('submit', async (event) => {
   try {
     const credentials = {username: $('login-user').value, password: $('login-pass').value};
     const auth = await api('/api/auth/login', 'POST', credentials);
-    csrf = auth.csrf; $('login-pass').value = ''; showApp(); await reload();
+    $('login-pass').value = ''; signedIn(auth); await reload();
   } catch (error) { $('login-error').textContent = error.message; }
 });
 $('logout').addEventListener('click', async () => {
@@ -458,6 +492,16 @@ $('group-form').addEventListener('submit', async (event) => {
     const data = {name: $('group-name').value, host_ids: tickedHosts()};
     await api(editedGroup ? `/api/v1/groups/${editedGroup}` : '/api/v1/groups', editedGroup ? 'PUT' : 'POST', data);
     flash(`Saved the group ${data.name}.`); editGroup(null); await reload();
+  } catch (error) { flash(error.message, true); }
+});
+$('user-cancel').addEventListener('click', () => editUser(null));
+$('user-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const name = $('user-name').value, role = $('user-role').value, password = $('user-pass').value;
+    if (editedUser) await api(`/api/v1/users/${editedUser.id}`, 'PUT', {role, ...(password ? {password} : {})});
+    else await api('/api/v1/users', 'POST', {name, role, password});
+    editUser(null); await reload(); flash(`Saved the user ${name}.`);
   } catch (error) { flash(error.message, true); }
 });
 $('policy-file').addEventListener('change', async () => {
@@ -525,7 +569,7 @@ $('selinux-form').addEventListener('submit', async (event) => {
   } catch (error) { flash(error.message, true); await reload(); }
 });
 (async () => {
-  try { const auth = await api('/api/auth/session'); csrf = auth.csrf; showApp(); await reload(); }
+  try { const auth = await api('/api/auth/session'); signedIn(auth); await reload(); }
   catch (_) { showLogin(); }
   refreshWhileOpen();
 })();
