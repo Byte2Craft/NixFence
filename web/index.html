@@ -50,7 +50,12 @@
       <form id="host-form" class="form-grid needs-admin"><label>Host label <input id="host-name" placeholder="web-01" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
       <label>IP or DNS name <input id="host-address" placeholder="192.0.2.10" required></label><label>SSH user <input id="host-user" placeholder="nixfence" required></label>
       <label>SSH port <input id="host-port" type="number" min="1" max="65535" value="22" required></label><button class="primary" type="submit">Verify & enroll host</button></form>
-      <div class="host-table"><table><thead><tr><th>Host</th><th>Address</th><th>SSH</th><th>Actions</th></tr></thead><tbody id="host-rows"><tr><td colspan="4" class="muted">No hosts enrolled yet.</td></tr></tbody></table></div>
+      <div class="host-table"><table><thead><tr><th>Host</th><th>Address</th><th>SSH</th><th>Last check</th><th>Actions</th></tr></thead><tbody id="host-rows"><tr><td colspan="5" class="muted">No hosts enrolled yet.</td></tr></tbody></table></div>
+      <h3>Scheduled checks</h3><p class="muted">A check only reads from the hosts. The webhook also gets a message when a change was not confirmed in time. Messages contain host names and the settings that differ.</p>
+      <p id="monitor-state" class="muted"></p>
+      <form id="monitor-form" class="form-grid needs-admin" autocomplete="off"><label>Check every host for outside changes <select id="monitor-minutes"><option value="0">Never</option><option value="15">Every 15 minutes</option><option value="60">Every hour</option><option value="360">Every 6 hours</option><option value="1440">Every day</option></select></label>
+        <label>Send messages to this webhook (Slack format) <input id="monitor-webhook" type="url" maxlength="2048" autocomplete="off"></label>
+        <button class="primary" type="submit">Save checks</button> <button class="ghost" type="button" id="monitor-test">Send a test message</button> <button class="ghost" type="button" id="monitor-remove">Remove webhook</button></form>
       <h3>Host groups</h3><p class="muted">Use a group to make one change on several hosts, starting with one of them.</p>
       <div class="host-table"><table><thead><tr><th>Group</th><th>Hosts</th><th>Actions</th></tr></thead><tbody id="group-rows"></tbody></table></div>
       <form id="group-form" class="fields needs-admin"><label>Group name <input id="group-name" placeholder="web-servers" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64"></label>

@@ -33,7 +33,8 @@ def write_backup(db: Database, path: Path) -> None:
     with db.connect() as source, closing(sqlite3.connect(path)) as copy:
         source.backup(copy)
         copy.execute("PRAGMA journal_mode=DELETE")
-        for table in ("settings", "sessions", "login_failures", "users", "change_requests"):
+        for table in ("settings", "sessions", "login_failures", "users", "change_requests", "host_checks",
+                      "reported_operations"):
             copy.execute(f"DELETE FROM {table}")
         copy.commit()
         copy.execute("VACUUM")  # deleted rows would otherwise stay readable in the file

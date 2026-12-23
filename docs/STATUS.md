@@ -1,4 +1,4 @@
-# NixFence Community v0.7.0-beta.1 — Verified implementation status
+# NixFence Community v0.8.0-beta.1 — Verified implementation status
 
 This is **real host operations code**, not a simulated demo. It has not yet passed an independent security review or tests on RHEL itself and is therefore **not production-ready**.
 
@@ -16,6 +16,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Comparing a JSON policy with a zone and staging the resulting changes one by one. ICMP rules, output rules and exceptions to accept rules are not supported.
 - Changing your own password from the panel; administrators can reset the passwords of other users.
 - Audit entries that name the user.
+- Scheduled checks of all hosts for outside changes, and webhook messages in Slack format. Both are off by default.
 - Optional approval of every change by a second person before it is staged.
 - Database upgrades with a backup of the previous file.
 - Real SELinux boolean read/list and runtime toggling; confirmation stores the value across reboots.
