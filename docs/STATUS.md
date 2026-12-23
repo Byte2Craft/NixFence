@@ -1,4 +1,4 @@
-# NixFence Community v0.5.0-beta.1 — Verified implementation status
+# NixFence Community v0.6.0-beta.1 — Verified implementation status
 
 This is **real host operations code**, not a simulated demo. It has not yet passed an independent security review or tests on RHEL 9 itself and is therefore **not production-ready**.
 
