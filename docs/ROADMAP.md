@@ -43,11 +43,11 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] A webhook message when a host changed, could not be checked, or is as expected again
 - [x] A webhook message when a change was not confirmed in time or its outcome is unknown
 
-## 0.9 — Stronger sign-in
+## 0.9 — Stronger sign-in (0.9.0-beta.1)
 
-- [ ] Two-factor sign-in with an authenticator app
-- [ ] Limits on wrong passwords that work behind a reverse proxy
-- [ ] Read-only API tokens for other monitoring tools
+- [x] Two-factor sign-in with an authenticator app
+- [x] Limits on wrong passwords that work behind a reverse proxy
+- [x] Read-only API tokens for other monitoring tools
 
 ## 1.0 — Production readiness
 

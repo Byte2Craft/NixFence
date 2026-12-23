@@ -60,3 +60,13 @@ def set_password(db: Database, settings: Settings, user_id: int | None, password
         return
     value = {"salt": salt, "hash": hashed, "file": _hash(settings.admin_password(), salt)}
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (_KEY, json.dumps(value)))
+
+
+def file_mark(settings: Settings) -> str:
+    """Recognises the current bootstrap password without storing it."""
+    return ":".join(new_hash(settings.admin_password()))
+
+
+def file_unchanged(settings: Settings, mark: str) -> bool:
+    salt, _, hashed = mark.partition(":")
+    return secrets.compare_digest(_hash(settings.admin_password(), salt), hashed)

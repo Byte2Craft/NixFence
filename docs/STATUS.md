@@ -1,4 +1,4 @@
-# NixFence Community v0.8.0-beta.1 — Verified implementation status
+# NixFence Community v0.9.0-beta.1 — Verified implementation status
 
 This is **real host operations code**, not a simulated demo. It has not yet passed an independent security review or tests on RHEL itself and is therefore **not production-ready**.
 
@@ -16,6 +16,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Comparing a JSON policy with a zone and staging the resulting changes one by one. ICMP rules, output rules and exceptions to accept rules are not supported.
 - Changing your own password from the panel; administrators can reset the passwords of other users.
 - Audit entries that name the user.
+- Two-factor sign-in with an authenticator app, and read-only API tokens
 - Scheduled checks of all hosts for outside changes, and webhook messages in Slack format. Both are off by default.
 - Optional approval of every change by a second person before it is staged.
 - Database upgrades with a backup of the previous file.
@@ -30,7 +31,7 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 
 - An independent security review of the host helper.
 - Other firewall rich rules, zone reconfiguration or nftables adapters.
-- Single sign-on, two-factor sign-in, full audit tamper-evidence, credential rotation UI.
+- Single sign-on, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
 - Tests on RHEL itself. Automated VM tests cover Rocky and AlmaLinux 9 and 10; see the [support matrix](SUPPORT.md).
 

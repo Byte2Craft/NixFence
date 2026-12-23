@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0-beta.1 (not production validated)
+
+- Upgrading from 0.8 needs no change on the hosts.
+- Users can protect their sign-in with a code from an authenticator app.
+- Behind a reverse proxy, wrong passwords can be counted for each visitor: set `FORWARDED_ALLOW_IPS`.
+- Administrators can create API tokens that can only read, for monitoring tools.
+
 ## 0.8.0-beta.1 (not production validated)
 
 - Upgrading from 0.7 needs no change on the hosts.
