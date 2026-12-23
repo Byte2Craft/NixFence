@@ -4,6 +4,7 @@
 - [ ] Verify no code or configuration credentials have been committed to Git.
 - [ ] Verify administrator password and SSH private key are readable only by the intended runtime identity.
 - [ ] Verify pinned SSH identity and reject unknown/changed host keys on a supported VM.
+- [ ] Add the previous release to the `upgrade` job in `.github/workflows/ci.yml`.
 - [ ] Run real firewalld port staging and confirmation tests on Rocky, Alma and RHEL 9 VMs.
 - [ ] Validate independent host-side rollback after SSH disconnect and controller crash.
 - [ ] Verify port rollback restores BOTH runtime and permanent pre-change states.
