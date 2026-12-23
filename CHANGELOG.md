@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0-beta.1 (not production validated)
 
+- Upgrading from 0.6 needs no change on the hosts.
 - Enroll Rocky Linux, AlmaLinux and RHEL 10 hosts.
 - New documents: a [support matrix](docs/SUPPORT.md) and [upgrade instructions](docs/UPGRADING.md).
 

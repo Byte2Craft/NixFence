@@ -41,7 +41,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 
 - [ ] Independent security review of the control plane and the host helper
 - [ ] Tests on RHEL itself
-- [x] Support for Enterprise Linux 10
+- [x] Support for Enterprise Linux 10 (0.7.0-beta.1)
 - [x] Documented and tested upgrades between releases
 - [x] A published support matrix
 
