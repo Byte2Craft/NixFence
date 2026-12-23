@@ -342,7 +342,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     @app.get("/api/v1/about")
     def about(_user: dict = Depends(session)):
         return {"product": "NixFence", "brand": "Byte2craft", "edition": "Community",
-                "version": __version__, "host_support": "Rocky/Alma/RHEL 9",
+                "version": __version__, "host_support": "Rocky/Alma/RHEL 9 and 10",
                 "capabilities": ["verified SSH discovery", "live firewalld port, service and source operations",
                                  "persistent SELinux boolean changes", "timed independent rollback",
                                  "audit trail", "detection of changes made outside NixFence", "offline policy analysis", "policy preview for a host"],

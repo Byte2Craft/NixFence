@@ -37,6 +37,15 @@ def test_real_enrollment_and_inspection(enrolled):
     assert {request[1] for request in fake.requests} == {"inspect", "snapshot"}
 
 
+@pytest.mark.parametrize("version,code", [("9.6", 201), ("10.1", 201), ("8.10", 400), ("11.0", 400), ("", 400)])
+def test_supported_releases(authenticated, version, code):
+    client, _db, fake, headers = authenticated
+    fake.os = {**fake.os, "version": version}
+    out = client.post("/api/v1/hosts", headers=headers, json={"name": "web", "address": "192.0.2.2",
+                                                              "ssh_user": "nixfence"})
+    assert out.status_code == code, out.text
+
+
 def test_reject_unsupported_distro(authenticated):
     client, _db, fake, headers = authenticated
     fake.os = {"id": "ubuntu", "version": "24.04", "name": "Ubuntu"}
