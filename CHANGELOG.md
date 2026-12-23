@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The panel is new: one page for each host instead of one long page, plain words, a light and a dark look, and a layout that works on phones.
+- A change that waits for you is shown on top of every page with the time left, **Keep it** and **Undo**.
+- Common SSH problems are explained when a host cannot be added or read.
+
 ## 0.9.0-beta.1 (not production validated)
 
 - Upgrading from 0.8 needs no change on the hosts.

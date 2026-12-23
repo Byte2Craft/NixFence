@@ -34,7 +34,7 @@ docker pull byte2craft/nixfence-community:0.9.0-beta.1
 docker compose up -d --no-build
 ```
 
-Open **http://127.0.0.1:8080** on the Docker host. Sign in with `admin` and the generated password. Add a real Linux host and inspect its firewalld/SELinux state. The web UI does not have synthetic host inventory.
+Open **http://127.0.0.1:8080** on the Docker host. Sign in with `admin` and the generated password. Choose **Add host**, then open the host to see what its firewall allows. A change is active at once, but undoes itself unless you choose **Keep it** in time.
 
 ## 4. Before Docker Hub publication: local build and strict scan
 
@@ -48,13 +48,13 @@ The default image is `byte2craft/nixfence-community:0.9.0-beta.1` once published
 
 ## 5. Scheduled checks and messages
 
-Administrators can turn on scheduled checks under **Host inventory**. The webhook receives `{"text": "..."}`, which Slack and Mattermost accept; for Discord, add `/slack` to the end of its webhook address. Microsoft Teams needs another format and is not supported.
+Administrators can turn on scheduled checks under **Settings**, **Checks and messages**. The webhook receives `{"text": "..."}`, which Slack and Mattermost accept; for Discord, add `/slack` to the end of its webhook address. Microsoft Teams needs another format and is not supported.
 
 ## 6. Backups and local access
 
 See [upgrading](UPGRADING.md) before you move to a new release.
 
-The database is in Docker volume `nixfence_data`. Download a backup in the panel under **Backup** before upgrades (from 0.4 on; for older versions copy the volume while the container is stopped), and separately back up the administrator password and SSH identity securely. Do not place secrets inside the source repository.
+The database is in Docker volume `nixfence_data`. Download a backup in the panel under **Settings**, **Backup** before upgrades (from 0.4 on; for older versions copy the volume while the container is stopped), and separately back up the administrator password and SSH identity securely. Do not place secrets inside the source repository.
 
 For remote administration, use an SSH tunnel to the Docker host rather than exposing port 8080:
 
@@ -66,9 +66,9 @@ Browse `http://127.0.0.1:8080` on your own workstation. An HTTPS reverse proxy r
 
 ## 7. Two-factor sign-in and API tokens
 
-Turn on **Two-factor sign-in** at the top of the panel and scan the QR code with an authenticator app. The clock of the server must be right.
+Choose your name in the panel, then set up **Two-factor sign-in** and scan the QR code with an authenticator app. The clock of the server must be right.
 
-Administrators create read-only tokens for monitoring tools under **Users**:
+Administrators create read-only tokens for monitoring tools under **Settings**, **API tokens**:
 
 ```bash
 curl -H "Authorization: Bearer $NIXFENCE_TOKEN" http://127.0.0.1:8080/api/v1/hosts
