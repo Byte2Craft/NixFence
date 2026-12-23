@@ -68,6 +68,16 @@ CREATE TABLE IF NOT EXISTS snapshots (
     reason TEXT NOT NULL,
     state TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS host_checks (
+    host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    checked_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    reported TEXT
+);
+CREATE TABLE IF NOT EXISTS reported_operations (
+    operation_id TEXT PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS host_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0-beta.1 (not production validated)
+
+- Upgrading from 0.7 needs no change on the hosts.
+- NixFence can check every host on a schedule for changes made outside it. The host list shows the latest result. This is off until an administrator turns it on.
+- A webhook in Slack format can get a message when a host changed, could not be checked, is as expected again, or when a change was not confirmed in time.
+
 ## 0.7.0-beta.1 (not production validated)
 
 - Upgrading from 0.6 needs no change on the hosts.

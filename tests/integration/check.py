@@ -1,10 +1,11 @@
 """Checks that run inside the NixFence image against the disposable host (see run.sh and vm.sh)."""
+import json
 import os
 import sys
 import time
 from pathlib import Path
 
-from nixfence import drift, rollout
+from nixfence import drift, monitor, rollout
 from nixfence.config import Settings
 from nixfence.database import Database
 from nixfence.models import FirewallPolicy
@@ -237,6 +238,13 @@ def differences():
             for sign, key in (("+", "added"), ("-", "removed")) for entry in change[key]}
 
 
+def scheduled_check(expected):
+    monitor.run(db, lambda each: SSH(settings, each), lambda seconds: None)
+    row = db.one("SELECT status,detail FROM host_checks WHERE host_id=1")
+    expect(row["status"] == ("changed" if expected else "ok") and set(json.loads(row["detail"])) == expected,
+           f"the scheduled check found the same: {row['status']}")
+
+
 command = sys.argv[1]
 if command == "changes":
     changes()
@@ -250,6 +258,7 @@ elif command == "save-state":
 elif command == "drift":  # the outside changes that must be found, nothing else
     found = differences()
     expect(found == set(sys.argv[2:]), f"changes made outside NixFence: {sorted(found) or 'none'}")
+    scheduled_check(set(sys.argv[2:]))
 elif command == "group":
     group_change()
 elif command == "policy":

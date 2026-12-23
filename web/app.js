@@ -60,10 +60,11 @@ function fillHostSelect(id) {
   else if (hosts.length === 1) select.value = String(hosts[0].id);
 }
 async function reload() {
-  const [a, b, c, d, e, f, g] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts', 'requests', 'settings'].map(name => api(`/api/v1/${name}`)));
+  const [a, b, c, d, e, f, g, m] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts', 'requests', 'settings', 'monitoring'].map(name => api(`/api/v1/${name}`)));
   users = me.role === 'administrator' ? (await api('/api/v1/users')).items : [];
   hosts = a.items; operations = b.items; audit = c.items; groups = d.items; rollouts = e.items; requests = f.items;
   $('require-approval').checked = g.require_approval;
+  showMonitoring(m);
   $('host-count').textContent = hosts.length;
   $('pending-count').textContent = operations.filter(op => UNRESOLVED.includes(op.status)).length;
   $('event-count').textContent = audit.length;
@@ -72,11 +73,12 @@ async function reload() {
   for (const h of hosts) {
     const tr = document.createElement('tr'); cell(tr, h.name); cell(tr, h.address);
     cell(tr, `${h.ssh_user}@${h.ssh_port}`);
+    tr.append(checkCell(h.check));
     const td = document.createElement('td');
     td.append(button('Open', () => inspectHost(h.id)), button('Remove', () => removeHost(h), 'secondary needs-admin'));
     tr.appendChild(td); hrows.appendChild(tr);
   }
-  if (!hosts.length) hrows.appendChild(emptyRow('No real hosts enrolled yet.', 4));
+  if (!hosts.length) hrows.appendChild(emptyRow('No real hosts enrolled yet.', 5));
   showGroups(); showRequests(); showRollouts(); showUsers();
   const orows = $('operation-rows'); orows.replaceChildren();
   for (const op of operations) {
@@ -102,6 +104,32 @@ async function reload() {
     ar.appendChild(tr);
   }
   if (!audit.length) ar.appendChild(emptyRow('No audit events yet.', 5));
+}
+const CHECKS = {ok: 'as expected', changed: 'changed outside NixFence', unreachable: 'could not be checked'};
+function checkCell(check) {
+  if (!check) return text('td', 'never');
+  const td = text('td', CHECKS[check.status]);
+  if (check.status !== 'ok') { td.className = 'warn'; td.title = check.detail.join('\n'); }
+  td.append(text('small', new Date(check.checked_at * 1000).toLocaleString(), 'detail'));
+  return td;
+}
+let monitoring = {};
+function showMonitoring(state) {
+  // Do not overwrite what is being edited while the page refreshes itself.
+  if (state.minutes !== monitoring.minutes) $('monitor-minutes').value = String(state.minutes);
+  monitoring = state;
+  $('monitor-webhook').placeholder = state.webhook_host ? `Saved: ${state.webhook_host}. Empty keeps it.` : 'https://hooks.example.com/...';
+  $('monitor-test').hidden = $('monitor-remove').hidden = !state.webhook_host;
+  const every = $('monitor-minutes').querySelector(`option[value="${state.minutes}"]`).textContent.toLowerCase();
+  $('monitor-state').textContent = [
+    state.minutes ? `Hosts are checked ${every}.` : 'Hosts are not checked on a schedule.',
+    state.webhook_error ? `Last message failed: ${state.webhook_error}.` : ''].join(' ');
+}
+async function saveMonitoring(webhook) {
+  try {
+    await api('/api/v1/monitoring', 'PUT', {minutes: Number($('monitor-minutes').value), ...(webhook === null ? {} : {webhook})});
+    $('monitor-webhook').value = ''; await reload(); flash('Saved.');
+  } catch (error) { flash(error.message, true); }
 }
 function showGroups() {
   $('group-rows').replaceChildren(...groups.map(group => {
@@ -538,6 +566,14 @@ $('require-approval').addEventListener('change', async () => {
     const out = await api('/api/v1/settings', 'PUT', {require_approval: $('require-approval').checked});
     flash(out.require_approval ? 'New changes now need the approval of a second person.' : 'Changes are staged without approval again.');
   } catch (error) { flash(error.message, true); }
+  await reload();
+});
+$('monitor-form').addEventListener('submit', (event) => {
+  event.preventDefault(); saveMonitoring($('monitor-webhook').value.trim() || null);
+});
+$('monitor-remove').addEventListener('click', () => { if (confirm('Remove the webhook? No more messages are sent.')) saveMonitoring(''); });
+$('monitor-test').addEventListener('click', async () => {
+  try { await api('/api/v1/monitoring/test', 'POST'); flash('Test message sent.'); } catch (error) { flash(error.message, true); }
   await reload();
 });
 $('user-cancel').addEventListener('click', () => editUser(null));

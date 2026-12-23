@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import csv
+import json
 import hashlib
 import io
 import secrets
 import sqlite3
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from ipaddress import ip_network
 from pathlib import Path
@@ -22,7 +24,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, approvals, drift, rollout
+from . import __version__, approvals, drift, monitor, rollout
 from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
 from .database import ACTOR, SYSTEM, Database
@@ -118,6 +120,11 @@ class SettingsChange(Strict):
     require_approval: bool
 
 
+class MonitoringChange(Strict):
+    minutes: Literal[0, 15, 60, 360, 1440]
+    webhook: str | None = Field(default=None, max_length=2048)
+
+
 class PolicyPreview(Strict):
     zone: str = Field(min_length=1, max_length=63)
     policy: FirewallPolicy
@@ -158,7 +165,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     settings.validate()
     db = db or Database(settings.database)
     ssh_factory = ssh_factory or (lambda h: SSH(settings, h))
-    app = FastAPI(title="NixFence Community", version=__version__, docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        watcher = monitor.Monitor(db, ssh_factory)
+        watcher.start()
+        yield
+        await run_in_threadpool(watcher.stop)
+
+    app = FastAPI(title="NixFence Community", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     hostnames = ["127.0.0.1", "localhost"]
     configured_hostname = urlparse(settings.allowed_origin).hostname
     if configured_hostname:
@@ -351,7 +366,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     @app.get("/api/v1/hosts")
     def hosts(_user: dict = Depends(session)):
-        return {"items": db.rows("SELECT * FROM hosts ORDER BY name"),
+        checks = {row.pop("host_id"): {**row, "detail": json.loads(row["detail"])}
+                  for row in db.rows("SELECT host_id,checked_at,status,detail FROM host_checks")}
+        return {"items": [{**row, "check": checks.get(row["id"])} for row in db.rows("SELECT * FROM hosts ORDER BY name")],
                 "note": "Real hosts only; no synthetic inventory"}
 
     @app.post("/api/v1/hosts", status_code=201)
@@ -415,7 +432,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def check_drift(host_id: int, _user: dict = Depends(session)):
         h = load_host(host_id)
         try:
-            return drift.check(db, h, ssh_factory(h))
+            out = drift.check(db, h, ssh_factory(h))
+            if out["expected"] and not out["changes"]:
+                monitor.record(db, host_id, "ok", [])
+            return out
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except RemoteError as exc:
@@ -425,7 +445,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def accept_drift(host_id: int, data: AcceptState, _user: dict = Depends(operator)):
         h = load_host(host_id)
         try:
-            return drift.accept(db, h, ssh_factory(h), data.digest)
+            out = drift.accept(db, h, ssh_factory(h), data.digest)
+            monitor.record(db, host_id, "ok", [])
+            return out
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except RemoteError as exc:
@@ -546,6 +568,23 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def change_settings(data: SettingsChange, _user: dict = Depends(administrator)):
         refusing(approvals.require, data.require_approval)
         return {"require_approval": approvals.required(db)}
+
+    @app.get("/api/v1/monitoring")
+    def monitoring(_user: dict = Depends(session)):
+        return monitor.view(db)
+
+    @app.put("/api/v1/monitoring")
+    def change_monitoring(data: MonitoringChange, _user: dict = Depends(administrator)):
+        refusing(monitor.configure, data.minutes, data.webhook)
+        return monitor.view(db)
+
+    @app.post("/api/v1/monitoring/test")
+    def test_webhook(_user: dict = Depends(administrator)):
+        if not monitor.view(db)["webhook_host"]:
+            raise HTTPException(409, "Save a webhook first")
+        if not monitor.send(db, "NixFence\nThis is a test message."):
+            raise HTTPException(502, monitor.view(db)["webhook_error"])
+        return {"status": "sent"}
 
     @app.get("/api/v1/requests")
     def requests(user: dict = Depends(session)):

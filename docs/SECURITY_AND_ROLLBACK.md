@@ -24,6 +24,8 @@
 - State changes by another administrator during an open transaction may conflict with the rollback.
 - Remote OS crash, stopped firewalld, systemd failure or host compromise can invalidate safety assumptions.
 - Roles apply to the whole installation, not to single hosts or groups. There is no single sign-on or two-factor sign-in; protect the local API and secret mounts.
+- The scheduled checks run inside the control plane. When NixFence itself is down, nobody is told; watch `/healthz` from elsewhere.
+- Webhook messages leave your network if the webhook does. They contain host names and the firewall and SELinux settings that differ. The webhook address is stored in the database, is never shown again and is not part of backups.
 - Required approval protects against mistakes and against a single operator. It does not stop an administrator, who can turn it off or add a second account; the audit trail shows both.
 - Wrong passwords are counted per network address. Behind a reverse proxy everyone shares one address, so one person can lock everybody out for five minutes.
 

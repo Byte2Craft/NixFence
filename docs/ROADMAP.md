@@ -37,6 +37,18 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Audit entries that name the user
 - [x] Optional approval by a second person before a change
 
+## 0.8 — Know without looking (0.8.0-beta.1)
+
+- [x] Scheduled checks of every host for changes made outside NixFence, with the latest result in the host list
+- [x] A webhook message when a host changed, could not be checked, or is as expected again
+- [x] A webhook message when a change was not confirmed in time or its outcome is unknown
+
+## 0.9 — Stronger sign-in
+
+- [ ] Two-factor sign-in with an authenticator app
+- [ ] Limits on wrong passwords that work behind a reverse proxy
+- [ ] Read-only API tokens for other monitoring tools
+
 ## 1.0 — Production readiness
 
 - [ ] Independent security review of the control plane and the host helper

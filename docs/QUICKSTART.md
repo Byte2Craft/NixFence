@@ -30,7 +30,7 @@ Run `host/install.sh` with `secrets/id_ed25519.pub` on the target. It creates th
 ## 3. Pull the published image (no local build)
 
 ```bash
-docker pull byte2craft/nixfence-community:0.7.0-beta.1
+docker pull byte2craft/nixfence-community:0.8.0-beta.1
 docker compose up -d --no-build
 ```
 
@@ -44,9 +44,13 @@ docker scout cves --exit-code nixfence-community:security-candidate
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 ```
 
-The default image is `byte2craft/nixfence-community:0.7.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
+The default image is `byte2craft/nixfence-community:0.8.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
 
-## 5. Backups and local access
+## 5. Scheduled checks and messages
+
+Administrators can turn on scheduled checks under **Host inventory**. The webhook receives `{"text": "..."}`, which Slack and Mattermost accept; for Discord, add `/slack` to the end of its webhook address. Microsoft Teams needs another format and is not supported.
+
+## 6. Backups and local access
 
 See [upgrading](UPGRADING.md) before you move to a new release.
 
