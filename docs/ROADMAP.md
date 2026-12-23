@@ -25,7 +25,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Readable difference between two snapshots
 - [x] Backup, restore and audit export from the panel
 
-## 0.5 — Many hosts
+## 0.5 — Many hosts (0.5.0-beta.1)
 
 - [x] Host groups
 - [x] One change across a group, starting with a canary host and stopping on the first failure
