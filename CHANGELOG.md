@@ -9,8 +9,9 @@
 - Backups contain no users, and restoring one keeps the current users.
 - Signing in no longer resets the count of wrong passwords; the count expires after 15 minutes.
 
-## Unreleased
+## 0.5.0-beta.1 (not production validated)
 
+- Upgrading from 0.4 needs no change on the hosts.
 - Put hosts in groups.
 - Apply one change to a group. The first host waits for the administrator; the others follow one by one and are confirmed only if they are still reachable over a new SSH connection. The first failure stops the rollout.
 - Compare a JSON policy with a zone of a host. NixFence lists the changes that would make them match, and each one is staged and confirmed like any other change. A policy that cannot be expressed exactly gets no steps.
