@@ -34,7 +34,7 @@ def write_backup(db: Database, path: Path) -> None:
         source.backup(copy)
         copy.execute("PRAGMA journal_mode=DELETE")
         for table in ("settings", "sessions", "login_failures", "users", "change_requests", "host_checks",
-                      "reported_operations"):
+                      "reported_operations", "second_factors", "api_tokens"):
             copy.execute(f"DELETE FROM {table}")
         copy.commit()
         copy.execute("VACUUM")  # deleted rows would otherwise stay readable in the file

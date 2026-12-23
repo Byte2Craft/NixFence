@@ -2,3 +2,5 @@
 /* The server checks roles; this only hides what would be refused. */
 .role-viewer .needs-operator,.role-viewer .needs-admin,.role-operator .needs-admin{display:none!important}
 td.warn{color:#e3d5b1}
+.qr{display:block;width:230px;max-width:100%;border-radius:8px}
+#factor-secret,#token-value{overflow-wrap:anywhere;user-select:all}

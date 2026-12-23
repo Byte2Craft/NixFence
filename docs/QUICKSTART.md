@@ -30,7 +30,7 @@ Run `host/install.sh` with `secrets/id_ed25519.pub` on the target. It creates th
 ## 3. Pull the published image (no local build)
 
 ```bash
-docker pull byte2craft/nixfence-community:0.8.0-beta.1
+docker pull byte2craft/nixfence-community:0.9.0-beta.1
 docker compose up -d --no-build
 ```
 
@@ -44,7 +44,7 @@ docker scout cves --exit-code nixfence-community:security-candidate
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 ```
 
-The default image is `byte2craft/nixfence-community:0.8.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
+The default image is `byte2craft/nixfence-community:0.9.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
 
 ## 5. Scheduled checks and messages
 
@@ -62,9 +62,21 @@ For remote administration, use an SSH tunnel to the Docker host rather than expo
 ssh -L 8080:127.0.0.1:8080 admin@docker-host.example.com
 ```
 
-Browse `http://127.0.0.1:8080` on your own workstation. An HTTPS reverse proxy requires setting `NIXFENCE_ALLOWED_ORIGIN` to its HTTPS origin, enabling secure cookies, and configuring the corresponding Trusted Host.
+Browse `http://127.0.0.1:8080` on your own workstation. An HTTPS reverse proxy requires setting `NIXFENCE_ALLOWED_ORIGIN` to its HTTPS origin, enabling secure cookies, and configuring the corresponding Trusted Host. Also set `FORWARDED_ALLOW_IPS` to the address or network from which the proxy reaches the container, so that wrong passwords are counted for each visitor and not for the proxy. For a proxy on the Docker host that is the gateway of the Compose network, which `docker network inspect` shows. Never use `*`: visitors could then choose the address that is counted. The proxy must add the visitor to `X-Forwarded-For`; nginx does this with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
 
-## 7. Stop
+## 7. Two-factor sign-in and API tokens
+
+Turn on **Two-factor sign-in** at the top of the panel and scan the QR code with an authenticator app. The clock of the server must be right.
+
+Administrators create read-only tokens for monitoring tools under **Users**:
+
+```bash
+curl -H "Authorization: Bearer $NIXFENCE_TOKEN" http://127.0.0.1:8080/api/v1/hosts
+```
+
+`check.status` of each host is `ok`, `changed` or `unreachable`, or `check` is `null` when the host was never checked.
+
+## 8. Stop
 
 ```bash
 docker compose down

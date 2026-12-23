@@ -34,6 +34,8 @@ def team(enrolled):
 def test_every_write_is_limited_by_role(team):
     client, _db, _host_id, _ids = team
     everyone = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout"), ("POST", "/api/auth/password"),
+                ("POST", "/api/auth/second-factor"), ("POST", "/api/auth/second-factor/confirm"),
+                ("POST", "/api/auth/second-factor/remove"),
                 ("POST", "/api/v1/hosts/{host_id}/policy/preview"), ("POST", "/api/v1/policies/analyze")}
     operator_only = {path for path in client.app.openapi()["paths"]
                      if any(part in path for part in ("/changes/", "/drift/accept", "/rollouts", "/operations", "/requests"))}
@@ -48,7 +50,7 @@ def test_every_write_is_limited_by_role(team):
             if user.request(method, url).status_code == 403:
                 found.add((method, path))
     writes = {(method, path) for method, path in routes - everyone if method != "GET"}
-    admin_reads = {("GET", "/api/v1/users"), ("GET", "/api/v1/backup")}
+    admin_reads = {("GET", "/api/v1/users"), ("GET", "/api/v1/backup"), ("GET", "/api/v1/tokens")}
     assert refused["viewer"] == writes | admin_reads
     assert refused["operator"] == {item for item in writes if item[1] not in operator_only} | admin_reads
 

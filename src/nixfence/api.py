@@ -24,7 +24,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, approvals, drift, monitor, rollout
+from . import __version__, approvals, drift, monitor, rollout, second_factor
 from .backup import BackupError, restore_backup, write_backup
 from .config import Settings
 from .database import ACTOR, SYSTEM, Database
@@ -47,6 +47,23 @@ class Strict(BaseModel):
 class Login(Strict):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+
+
+class CurrentPassword(Strict):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class Code(Strict):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class PasswordAndCode(CurrentPassword, Code):
+    pass
+
+
+class TokenCreate(Strict):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
 class PasswordChange(Strict):
@@ -191,7 +208,22 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    def find_token(value: str) -> dict:
+        """API tokens may read what a viewer may read, and nothing else."""
+        scheme, _, token = value.partition(" ")
+        row = db.one("SELECT id,name,used_at FROM api_tokens WHERE token_hash=?", (_hash(token.strip()),)) \
+            if scheme.lower() == "bearer" and len(token) <= 256 else None
+        if not row:
+            raise HTTPException(401, "Invalid API token")
+        now = int(time.time())
+        if (row["used_at"] or 0) < now - 60:
+            db.execute("UPDATE api_tokens SET used_at=? WHERE id=?", (now, row["id"]))
+        return {"name": f"token {row['name']}", "role": "viewer", "user_id": None, "token_hash": None,
+                "csrf_token": None, "expires_at": None}
+
     def find_session(request: Request) -> dict:
+        if "authorization" in request.headers:
+            return find_token(request.headers["authorization"])
         token = request.cookies.get("nixfence_session", "")
         if not token or len(token) > 256:
             raise HTTPException(401, "Authentication required")
@@ -212,6 +244,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     async def write_session(request: Request, user: dict = Depends(session),
                       x_csrf_token: str | None = Header(default=None)) -> dict:
+        if user["csrf_token"] is None:
+            raise HTTPException(403, "API tokens can only read")
         if not x_csrf_token or not secrets.compare_digest(x_csrf_token, user["csrf_token"]):
             raise HTTPException(403, "Missing or invalid CSRF token")
         origin = request.headers.get("origin")
@@ -272,6 +306,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             raise HTTPException(403, "Origin not allowed")
         now = int(time.time())
         user = check_password(request, data.username, data.password)
+        ACTOR.set(user["name"])
+        needs_code = second_factor.enabled(db, settings, user["id"])
+        if needs_code:
+            if data.code is None:
+                raise HTTPException(428, "Enter the code from your authenticator app")
+            check_code(user["id"], data.code, 401)
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         expires = now + settings.session_hours * 3600
@@ -280,25 +320,68 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         db.execute("DELETE FROM sessions WHERE expires_at<?", (now,))
         response.set_cookie("nixfence_session", token, max_age=settings.session_hours * 3600,
                             httponly=True, secure=settings.cookie_secure, samesite="strict", path="/")
-        ACTOR.set(user["name"])
         db.audit("login_success")
-        return {"username": user["name"], "role": user["role"], "csrf": csrf, "expires_at": expires}
+        return {"username": user["name"], "role": user["role"], "csrf": csrf, "expires_at": expires,
+                "second_factor": needs_code}
 
     @app.get("/api/auth/session")
     def me(user: dict = Depends(session)):
         return {"username": user["name"], "role": user["role"], "csrf": user["csrf_token"],
-                "expires_at": user["expires_at"]}
+                "expires_at": user["expires_at"],
+                "second_factor": user["csrf_token"] is not None and second_factor.enabled(db, settings, user["user_id"])}
 
-    @app.post("/api/auth/password")
-    def change_password(data: PasswordChange, request: Request, user: dict = Depends(write_session)):
+    def check_code(user_id: int | None, code: str, status: int) -> None:
         try:
-            check_password(request, user["name"], data.current)
+            if not second_factor.check(db, user_id, code):
+                raise HTTPException(status, "Wrong or already used code")
+        except second_factor.Locked as exc:
+            raise HTTPException(429, str(exc)) from exc
+
+    def check_own_password(request: Request, user: dict, password: str) -> None:
+        try:
+            check_password(request, user["name"], password)
         except HTTPException as exc:
             # 401 would tell the panel that the session ended.
             raise HTTPException(429 if exc.status_code == 429 else 403,
                                 "Current password is wrong" if exc.status_code == 401 else exc.detail) from exc
-        set_password(db, settings, user["user_id"], data.new)
+
+    def end_other_sessions(user: dict) -> None:
         db.execute("DELETE FROM sessions WHERE user_id IS ? AND token_hash<>?", (user["user_id"], user["token_hash"]))
+
+    @app.post("/api/auth/second-factor")
+    def start_second_factor(data: CurrentPassword, request: Request, user: dict = Depends(write_session)):
+        check_own_password(request, user, data.password)
+        if second_factor.enabled(db, settings, user["user_id"]):
+            raise HTTPException(409, "Two-factor sign-in is already on")
+        return second_factor.start(db, settings, user["user_id"], user["name"])
+
+    @app.post("/api/auth/second-factor/confirm")
+    def confirm_second_factor(data: Code, user: dict = Depends(write_session)):
+        if second_factor.enabled(db, settings, user["user_id"]):
+            raise HTTPException(409, "Two-factor sign-in is already on")
+        try:
+            if not second_factor.confirm(db, user["user_id"], data.code):
+                raise HTTPException(403, "Wrong code; check the time on your phone and on this server")
+        except second_factor.Locked as exc:
+            raise HTTPException(429, str(exc)) from exc
+        end_other_sessions(user)
+        db.audit("second_factor_added")
+        return {"status": "on"}
+
+    @app.post("/api/auth/second-factor/remove")
+    def remove_second_factor(data: PasswordAndCode, request: Request, user: dict = Depends(write_session)):
+        check_own_password(request, user, data.password)
+        if second_factor.enabled(db, settings, user["user_id"]):
+            check_code(user["user_id"], data.code, 403)
+            second_factor.remove(db, user["user_id"])
+            db.audit("second_factor_removed", detail={"name": user["name"]})
+        return {"status": "off"}
+
+    @app.post("/api/auth/password")
+    def change_password(data: PasswordChange, request: Request, user: dict = Depends(write_session)):
+        check_own_password(request, user, data.current)
+        set_password(db, settings, user["user_id"], data.new)
+        end_other_sessions(user)
         db.audit("password_changed")
         return {"status": "changed"}
 
@@ -312,8 +395,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     @app.get("/api/v1/users")
     def users(_user: dict = Depends(administrator_read)):
-        return {"items": [{**built_in(settings), "created_at": None},
-                          *db.rows("SELECT id,name,role,created_at FROM users ORDER BY name")]}
+        rows = [{**built_in(settings), "created_at": None}, *db.rows("SELECT id,name,role,created_at FROM users ORDER BY name")]
+        return {"items": [{**row, "second_factor": second_factor.enabled(db, settings, row["id"])} for row in rows]}
 
     @app.post("/api/v1/users", status_code=201)
     def add_user(data: UserCreate, _user: dict = Depends(administrator)):
@@ -351,7 +434,39 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     def remove_user(user_id: int, me: dict = Depends(administrator)):
         row = other_user(user_id, me)
         db.execute("DELETE FROM users WHERE id=?", (user_id,))  # with the sessions
+        second_factor.remove(db, user_id)
         db.audit("user_removed", detail={"id": user_id, "name": row["name"]})
+        return {"status": "removed"}
+
+    @app.delete("/api/v1/users/{user_id}/second-factor")
+    def remove_users_second_factor(user_id: int, me: dict = Depends(administrator)):
+        row = other_user(user_id, me)
+        second_factor.remove(db, user_id)
+        db.audit("second_factor_removed", detail={"name": row["name"], "reason": "by an administrator"})
+        return {"status": "off"}
+
+    @app.get("/api/v1/tokens")
+    def tokens(_user: dict = Depends(administrator_read)):
+        return {"items": db.rows("SELECT id,name,created_at,used_at FROM api_tokens ORDER BY name")}
+
+    @app.post("/api/v1/tokens", status_code=201)
+    def add_token(data: TokenCreate, _user: dict = Depends(administrator)):
+        token = "nxf_" + secrets.token_urlsafe(32)
+        try:
+            ident = db.execute("INSERT INTO api_tokens (name,token_hash,created_at) VALUES (?,?,?)",
+                               (data.name, _hash(token), int(time.time())))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "The token name is taken") from exc
+        db.audit("token_added", detail={"id": ident, "name": data.name})
+        return {"id": ident, "token": token}
+
+    @app.delete("/api/v1/tokens/{token_id}")
+    def remove_token(token_id: int, _user: dict = Depends(administrator)):
+        row = db.one("SELECT name FROM api_tokens WHERE id=?", (token_id,))
+        if not row:
+            raise HTTPException(404, "Token not found")
+        db.execute("DELETE FROM api_tokens WHERE id=?", (token_id,))
+        db.audit("token_removed", detail={"id": token_id, "name": row["name"]})
         return {"status": "removed"}
 
     @app.get("/api/v1/about")

@@ -15,6 +15,7 @@
     <p class="muted">Self-hosted Linux security operations. The first administrator uses the password generated during bootstrap.</p>
     <label>User name <input id="login-user" value="admin" autocomplete="username" required></label>
     <label>Password <input id="login-pass" type="password" autocomplete="current-password" required></label>
+    <label id="login-code-label" hidden>Code from your authenticator app <input id="login-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
     <button type="submit" class="primary">Sign in</button>
     <p id="login-error" class="error" role="alert"></p>
     <p class="tiny">Keep this instance on localhost or behind a properly configured HTTPS reverse proxy.</p>
@@ -36,7 +37,7 @@
   </aside>
   <main class="main">
     <header class="topbar"><div><div class="eyebrow">LINUX HOST SECURITY / OPEN SOURCE</div><h1>Security workspace <span>Community Beta</span></h1></div>
-      <div class="top-actions"><button type="button" id="refresh" class="secondary">Refresh</button><button type="button" id="show-password" class="ghost">Change password</button><button type="button" id="logout" class="ghost">Sign out</button></div>
+      <div class="top-actions"><button type="button" id="refresh" class="secondary">Refresh</button><button type="button" id="show-password" class="ghost">Change password</button><button type="button" id="show-factor" class="ghost">Two-factor sign-in</button><button type="button" id="logout" class="ghost">Sign out</button></div>
     </header>
     <div id="flash" role="status" aria-live="polite" hidden></div>
     <form id="password-form" class="panel form-grid" hidden>
@@ -44,6 +45,14 @@
       <label>New password (15+ characters) <input id="new-pass" type="password" minlength="15" autocomplete="new-password" required></label>
       <label>Repeat new password <input id="repeat-pass" type="password" minlength="15" autocomplete="new-password" required></label>
       <button class="primary" type="submit">Save password</button></form>
+    <section id="factor" class="panel" hidden><h2>Two-factor sign-in</h2><p id="factor-state" class="muted"></p>
+      <form id="factor-form" class="form-grid" autocomplete="off"><label>Current password <input id="factor-pass" type="password" autocomplete="current-password" required></label>
+        <label id="factor-off-label" hidden>Code from your authenticator app <input id="factor-off-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+        <button class="primary" type="submit" id="factor-save">Set up</button></form>
+      <form id="factor-confirm" class="form-grid" autocomplete="off" hidden><div><p>Scan this with your authenticator app, or enter the key by hand:</p><img id="factor-qr" class="qr" alt="QR code for the authenticator app"><p><code id="factor-secret"></code></p></div>
+        <label>Code the app shows <input id="factor-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+        <button class="primary" type="submit">Turn on</button></form>
+    </section>
     <div class="disclaimer"><strong>Safe operating mode.</strong> Only explicitly staged firewalld and SELinux boolean changes are supported. Every change requires a verified host-side rollback timer. Do not operate production fleets before testing on disposable VMs.</div>
     <section class="stats"><div class="stat"><span>Enrolled hosts</span><strong id="host-count">0</strong><small>Verified SSH only</small></div><div class="stat"><span>Pending changes</span><strong id="pending-count">0</strong><small>Require confirmation</small></div><div class="stat"><span>Recent actions</span><strong id="event-count">0</strong><small>Local audit trail</small></div></section>
     <section class="panel" id="inventory"><div class="section-top"><div><p class="eyebrow">01 / HOST MANAGEMENT</p><h2>Managed Linux hosts</h2><p class="muted">Add a host only after pinning its SSH host key in the NixFence known_hosts file.</p></div><button id="load-hosts" class="secondary">Reload list</button></div>
@@ -106,12 +115,17 @@
       <div class="host-table"><table><thead><tr><th>Time</th><th>User</th><th>Event</th><th>Host ID</th><th>Metadata</th></tr></thead><tbody id="audit-rows"><tr><td colspan="5" class="muted">No activity yet.</td></tr></tbody></table></div>
     </section>
     <section class="panel needs-admin" id="users"><p class="eyebrow">05 / ACCESS</p><h2>Users</h2><p class="muted">Viewers can look at everything here except users and backups. Operators can also change hosts and confirm changes. Administrators can also manage hosts, groups, users and backups. The built-in administrator cannot be removed.</p>
-      <div class="host-table"><table><thead><tr><th>User</th><th>Role</th><th>Actions</th></tr></thead><tbody id="user-rows"></tbody></table></div>
+      <div class="host-table"><table><thead><tr><th>User</th><th>Role</th><th>Two-factor</th><th>Actions</th></tr></thead><tbody id="user-rows"></tbody></table></div>
       <form id="user-form" class="form-grid" autocomplete="off"><label>User name <input id="user-name" required pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]*" maxlength="64" autocomplete="off"></label>
         <label>Role <select id="user-role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="administrator">Administrator</option></select></label>
         <label id="user-pass-label">Password (15+ characters) <input id="user-pass" type="password" minlength="15" required autocomplete="new-password"></label>
         <button class="primary" type="submit" id="user-save">Add user</button> <button class="ghost" type="button" id="user-cancel" hidden>Cancel</button></form>
       <div class="choices"><label><input type="checkbox" id="require-approval"> Every change needs the approval of a second person</label></div>
+      <h3>API tokens</h3><p class="muted">For monitoring tools. A token can read what a viewer can read and cannot change anything. Send it as <code>Authorization: Bearer</code>.</p>
+      <div class="host-table"><table><thead><tr><th>Token</th><th>Created</th><th>Last used</th><th>Actions</th></tr></thead><tbody id="token-rows"></tbody></table></div>
+      <p id="token-new" hidden>Copy this token now, it is not shown again: <code id="token-value"></code></p>
+      <form id="token-form" class="form-grid" autocomplete="off"><label>Token name <input id="token-name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64" autocomplete="off"></label>
+        <button class="primary" type="submit">Create token</button></form>
     </section>
     <section class="panel needs-admin" id="backup"><p class="eyebrow">06 / BACKUP</p><h2>Backup and restore</h2><p class="muted">A backup holds hosts, changes, saved states and the audit trail. It has no users, passwords or keys: keep a separate copy of the <code>secrets</code> folder.</p>
       <div class="top-actions"><button type="button" class="secondary" id="backup-download">Download backup</button><button type="button" class="ghost" id="backup-restore">Restore a backup...</button><input type="file" id="backup-file" accept=".sqlite3,.bak" hidden></div>

@@ -8,6 +8,7 @@ let groups = [];
 let rollouts = [];
 let editedGroup = null;
 let users = [];
+let tokens = [];
 let editedUser = null;
 let me = {};
 let requests = [];
@@ -31,15 +32,29 @@ async function api(path, method = 'GET', data = null) {
     if (response.status === 401 && path !== '/api/auth/login') showLogin();
     const detail = typeof payload.detail === 'string' ? payload.detail
       : Array.isArray(payload.detail) ? payload.detail.map(d => `${d.loc.at(-1)}: ${d.msg}`).join('\n') : JSON.stringify(payload);
-    throw new Error(detail || `HTTP ${response.status}`);
+    throw Object.assign(new Error(detail || `HTTP ${response.status}`), {status: response.status});
   }
   return payload;
 }
 function signedIn(auth) {
   csrf = auth.csrf; me = auth; $('who').textContent = `${auth.username} (${auth.role})`;
-  document.body.className = `role-${auth.role}`; showApp();
+  document.body.className = `role-${auth.role}`; showFactor(); showApp();
 }
-function showLogin() { csrf = null; $('app').hidden = true; $('auth-screen').hidden = false; }
+function showLogin() { csrf = null; askCode(false); $('token-new').hidden = true; $('token-value').textContent = ''; $('app').hidden = true; $('auth-screen').hidden = false; }
+function askCode(needed) {
+  $('login-code-label').hidden = !needed; $('login-code').required = needed; $('login-code').value = '';
+  if (needed) $('login-code').focus();
+}
+function showFactor() {
+  const on = me.second_factor;
+  $('factor-state').textContent = on ? 'On. Signing in needs your password and a code from your app.'
+    : 'Off. Turn it on to need a code from an authenticator app after your password.';
+  $('factor-off-label').hidden = !on; $('factor-off-code').required = on;
+  $('factor-save').textContent = on ? 'Turn off' : 'Set up';
+  $('factor-form').reset(); $('factor-form').hidden = false;
+  $('factor-confirm').reset(); $('factor-confirm').hidden = true;
+  $('factor-qr').removeAttribute('src'); $('factor-secret').textContent = '';
+}
 function showApp() { $('auth-screen').hidden = true; $('app').hidden = false; }
 function text(tag, value, className) {
   const el = document.createElement(tag); el.textContent = String(value ?? '');
@@ -62,6 +77,7 @@ function fillHostSelect(id) {
 async function reload() {
   const [a, b, c, d, e, f, g, m] = await Promise.all(['hosts', 'operations', 'audit', 'groups', 'rollouts', 'requests', 'settings', 'monitoring'].map(name => api(`/api/v1/${name}`)));
   users = me.role === 'administrator' ? (await api('/api/v1/users')).items : [];
+  tokens = me.role === 'administrator' ? (await api('/api/v1/tokens')).items : [];
   hosts = a.items; operations = b.items; audit = c.items; groups = d.items; rollouts = e.items; requests = f.items;
   $('require-approval').checked = g.require_approval;
   showMonitoring(m);
@@ -79,7 +95,7 @@ async function reload() {
     tr.appendChild(td); hrows.appendChild(tr);
   }
   if (!hosts.length) hrows.appendChild(emptyRow('No real hosts enrolled yet.', 5));
-  showGroups(); showRequests(); showRollouts(); showUsers();
+  showGroups(); showRequests(); showRollouts(); showUsers(); showTokens();
   const orows = $('operation-rows'); orows.replaceChildren();
   for (const op of operations) {
     const tr = document.createElement('tr');
@@ -156,10 +172,13 @@ function showGroups() {
 function showUsers() {
   $('user-rows').replaceChildren(...users.map(user => {
     const tr = document.createElement('tr'), td = document.createElement('td');
-    cell(tr, user.name); cell(tr, user.role);
+    cell(tr, user.name); cell(tr, user.role); cell(tr, user.second_factor ? 'on' : 'off');
     if (user.id === null) td.textContent = 'Built in';
     else if (user.name === me.username) td.textContent = 'You';
-    else td.append(button('Edit', () => editUser(user)), button('Remove', () => removeUser(user)));
+    else {
+      td.append(button('Edit', () => editUser(user)), button('Remove', () => removeUser(user)));
+      if (user.second_factor) td.append(button('Turn off two-factor', () => removeFactor(user)));
+    }
     tr.append(td); return tr;
   }));
 }
@@ -170,6 +189,25 @@ function editUser(user) {
   $('user-pass').required = !user; $('user-pass').placeholder = user ? 'Empty keeps the current one' : '';
   $('user-save').textContent = user ? 'Save user' : 'Add user';
   $('user-cancel').hidden = !user;
+}
+async function removeFactor(user) {
+  if (!confirm(`Turn off two-factor sign-in for ${user.name}?\nTheir password alone is then enough. Do this only when you are sure who is asking.`)) return;
+  try { await api(`/api/v1/users/${user.id}/second-factor`, 'DELETE'); await reload(); flash(`Two-factor sign-in is off for ${user.name}.`); }
+  catch (error) { flash(error.message, true); }
+}
+function showTokens() {
+  $('token-rows').replaceChildren(...tokens.map(token => {
+    const tr = document.createElement('tr'), td = document.createElement('td');
+    cell(tr, token.name); cell(tr, new Date(token.created_at * 1000).toLocaleString());
+    cell(tr, token.used_at ? new Date(token.used_at * 1000).toLocaleString() : 'never');
+    td.append(button('Remove', async () => {
+      if (!confirm(`Remove the token ${token.name}? Tools that use it lose access now.`)) return;
+      try { await api(`/api/v1/tokens/${token.id}`, 'DELETE'); await reload(); flash(`Removed the token ${token.name}.`); }
+      catch (error) { flash(error.message, true); }
+    }));
+    tr.append(td); return tr;
+  }));
+  if (!tokens.length) $('token-rows').append(emptyRow('No tokens yet.', 4));
 }
 async function removeUser(user) {
   if (!confirm(`Remove the user ${user.name}? Their sessions end now. The audit trail keeps their name.`)) return;
@@ -504,14 +542,48 @@ function selectedHost(id) {
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault(); $('login-error').textContent = '';
   try {
-    const credentials = {username: $('login-user').value, password: $('login-pass').value};
+    const credentials = {username: $('login-user').value, password: $('login-pass').value,
+      ...($('login-code').value ? {code: $('login-code').value} : {})};
     const auth = await api('/api/auth/login', 'POST', credentials);
-    $('login-pass').value = ''; signedIn(auth); await reload();
-  } catch (error) { $('login-error').textContent = error.message; }
+    $('login-pass').value = ''; askCode(false); signedIn(auth); await reload();
+  } catch (error) {
+    if (error.status === 428) askCode(true);
+    $('login-error').textContent = error.message;
+  }
 });
 $('logout').addEventListener('click', async () => {
   try { await api('/api/auth/logout', 'POST'); } catch (_) { /* Always hide credentials locally. */ }
   showLogin();
+});
+$('show-factor').addEventListener('click', () => { showFactor(); $('factor').hidden = !$('factor').hidden; });
+$('factor-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const password = $('factor-pass').value;
+  try {
+    if (me.second_factor) {
+      await api('/api/auth/second-factor/remove', 'POST', {password, code: $('factor-off-code').value});
+      me.second_factor = false; showFactor(); await reload(); flash('Two-factor sign-in is off.');
+      return;
+    }
+    const setup = await api('/api/auth/second-factor', 'POST', {password});
+    $('factor-form').hidden = true; $('factor-confirm').hidden = false;
+    $('factor-qr').src = setup.qr; $('factor-secret').textContent = setup.secret; $('factor-code').focus();
+  } catch (error) { flash(error.message, true); }
+});
+$('factor-confirm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    await api('/api/auth/second-factor/confirm', 'POST', {code: $('factor-code').value});
+    me.second_factor = true; showFactor(); await reload(); flash('Two-factor sign-in is on. Other sessions were signed out.');
+  } catch (error) { flash(error.message, true); }
+});
+$('token-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const out = await api('/api/v1/tokens', 'POST', {name: $('token-name').value});
+    $('token-form').reset(); await reload();
+    $('token-value').textContent = out.token; $('token-new').hidden = false;
+  } catch (error) { flash(error.message, true); }
 });
 $('show-password').addEventListener('click', () => { $('password-form').hidden = !$('password-form').hidden; });
 $('password-form').addEventListener('submit', async (event) => {
