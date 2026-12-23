@@ -3,7 +3,7 @@
 ## Requirements
 
 - Docker with Compose v2, Python 3.11+ for local bootstrap, and OpenSSH `ssh-keygen`.
-- A reachable dedicated Rocky Linux 9, AlmaLinux 9 or RHEL 9 host with firewalld, SELinux, systemd and OpenSSH.
+- A reachable dedicated Rocky Linux, AlmaLinux or RHEL host of release 9 or 10 with firewalld, SELinux, systemd and OpenSSH.
 - Root access to that host once, to install the NixFence host helper. See [host preparation](HOST_PREPARATION.md).
 - Network access from the NixFence container to the target host on its SSH port.
 
@@ -47,6 +47,8 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 The default image is `byte2craft/nixfence-community:0.6.0-beta.1` once published. Do not continue if the strict scan reports vulnerabilities. See [Docker Hub publishing](DOCKERHUB.md).
 
 ## 5. Backups and local access
+
+See [upgrading](UPGRADING.md) before you move to a new release.
 
 The database is in Docker volume `nixfence_data`. Download a backup in the panel under **Backup** before upgrades (from 0.4 on; for older versions copy the volume while the container is stopped), and separately back up the administrator password and SSH identity securely. Do not place secrets inside the source repository.
 

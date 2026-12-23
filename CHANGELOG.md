@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Enroll Rocky Linux, AlmaLinux and RHEL 10 hosts.
+- New documents: a [support matrix](docs/SUPPORT.md) and [upgrade instructions](docs/UPGRADING.md).
+
 ## 0.6.0-beta.1 (not production validated)
 
 - Add users with a viewer, operator or administrator role. The administrator from the installation stays as the built-in account that cannot be removed.

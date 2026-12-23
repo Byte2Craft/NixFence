@@ -13,12 +13,12 @@
 </div>
 
 > [!WARNING]
-> **REAL REMOTE OPERATIONS — NOT YET PRODUCTION-VALIDATED.** Unlike the v0.1 synthetic demo, this beta uses verified SSH to inspect and modify real Linux hosts. It has *not* passed an independent security review or tests on RHEL 9 itself. Do not deploy to production or expose the management UI to the internet. Test rollback through an independent console on disposable VMs first.
+> **REAL REMOTE OPERATIONS — NOT YET PRODUCTION-VALIDATED.** Unlike the v0.1 synthetic demo, this beta uses verified SSH to inspect and modify real Linux hosts. It has *not* passed an independent security review or tests on RHEL itself. Do not deploy to production or expose the management UI to the internet. Test rollback through an independent console on disposable VMs first.
 
 ## What works today
 
 - **Real host enrollment:** SSH with pinned host keys (`StrictHostKeyChecking=yes`), no unverified-host acceptance, no per-host web agent.
-- **Supported target scope:** Rocky Linux 9 / AlmaLinux 9 / RHEL 9 with running firewalld, SELinux, systemd and the NixFence host helper.
+- **Supported target scope:** Rocky Linux, AlmaLinux and RHEL, releases 9 and 10 ([support matrix](docs/SUPPORT.md)), with running firewalld, SELinux, systemd and the NixFence host helper.
 - **Constrained root access:** The SSH user may run one root-owned helper through sudo. It accepts a fixed set of validated operations, never commands, paths or scripts.
 - **Live read-only discovery:** Linux version, SELinux enforcement mode, active/default firewalld zones and real port/service state.
 - **Real firewall changes:** Allow or remove one port or port range, one firewalld service, or one port for a single source network in the runtime ruleset; confirm to persist it, or revert.
@@ -32,7 +32,7 @@
 **This image must be published on Docker Hub before the pull command works.**
 The release pipeline refuses to publish if Docker Scout detects **any known CVE**.
 A clean scan does not establish production readiness: test SSH, sudo and independent
-host rollback on disposable Rocky/Alma/RHEL 9 VMs.
+host rollback on disposable Rocky/Alma/RHEL 9 or 10 VMs.
 
 1. Download the release that matches the image (the host helper on `main` may be newer) and generate credentials:
 

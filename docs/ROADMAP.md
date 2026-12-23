@@ -1,6 +1,6 @@
 # NixFence Community Roadmap
 
-The order below is the plan, not a promise. Every item ships with tests on Rocky 9 and AlmaLinux 9 before it is marked done.
+The order below is the plan, not a promise. Every item ships with tests on Rocky and AlmaLinux 9 and 10 before it is marked done.
 
 ## 0.2 — Safe changes on one host (released)
 
@@ -40,8 +40,9 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 ## 1.0 — Production readiness
 
 - [ ] Independent security review of the control plane and the host helper
-- [ ] Tests on RHEL 9 itself, and support for Enterprise Linux 10
-- [ ] Documented and tested upgrades between releases
-- [ ] A published support matrix
+- [ ] Tests on RHEL itself
+- [x] Support for Enterprise Linux 10
+- [x] Documented and tested upgrades between releases
+- [x] A published support matrix
 
 Pro/Enterprise commercial modules are not part of this open-source repository. Essential safety controls and export rights must remain available to Community users.

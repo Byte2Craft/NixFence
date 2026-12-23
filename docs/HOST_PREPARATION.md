@@ -1,8 +1,8 @@
-# Preparing a real Rocky/Alma/RHEL 9 target host
+# Preparing a real Rocky/Alma/RHEL 9 or 10 target host
 
 NixFence reaches a host over SSH as a dedicated user whose only sudo right is the NixFence host helper. The helper has not been independently reviewed; use disposable VMs or dedicated hosts for this beta.
 
-1. Enable `sshd`, `firewalld`, `systemd` and SELinux, and install `semanage` (`dnf install policycoreutils-python-utils`). Use a supported Rocky/Alma/RHEL 9 VM.
+1. Enable `sshd`, `firewalld`, `systemd` and SELinux, and install `semanage` (`dnf install policycoreutils-python-utils`). Use a supported Rocky/Alma/RHEL 9 or 10 VM.
 2. Copy the `host/` directory and the public key `secrets/id_ed25519.pub` to the host, read the files, and run as root inside `host/`:
 
    ```bash

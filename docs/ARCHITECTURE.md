@@ -8,7 +8,7 @@ Browser (loopback-only) -> FastAPI (cookie auth + CSRF)
                          +------------> OpenSSH (strict pinned host keys)
                                          |
                                          v
-                                Rocky / Alma / RHEL 9
+                                Rocky / Alma / RHEL 9, 10
                                 sudo nixfence-helper only
                                 firewalld / SELinux
                                 systemd-run rollback timer

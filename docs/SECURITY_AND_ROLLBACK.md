@@ -20,7 +20,7 @@
 - Whoever controls NixFence or its SSH key can open any port and toggle any SELinux boolean on an enrolled host. The helper has had no independent review.
 - After a reboot, an unconfirmed permanent change can be active briefly until the recovery service has run.
 - No separate controller redundancy or watchdog confirmation service.
-- Automated tests run on Rocky 9 and AlmaLinux 9, in containers and in full VMs with SELinux enforcing. They cover an unreachable controller, a stopped firewalld and power loss halfway through a confirmation. RHEL 9 itself has not been tested.
+- Automated tests run on Rocky and AlmaLinux 9 and 10, in containers and in full VMs with SELinux enforcing. They cover an unreachable controller, a stopped firewalld and power loss halfway through a confirmation. RHEL itself has not been tested.
 - State changes by another administrator during an open transaction may conflict with the rollback.
 - Remote OS crash, stopped firewalld, systemd failure or host compromise can invalidate safety assumptions.
 - Roles apply to the whole installation, not to single hosts or groups. There is no single sign-on or two-factor sign-in; protect the local API and secret mounts.

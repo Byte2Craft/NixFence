@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prepare a Rocky/Alma/RHEL 9 host for NixFence. Run as root on the target host:
+# Prepare a Rocky/Alma/RHEL 9 or 10 host for NixFence. Run as root on the target host:
 #   ./install.sh /path/to/id_ed25519.pub [ssh-user]
 set -euo pipefail
 

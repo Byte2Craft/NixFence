@@ -1,12 +1,12 @@
 # NixFence Community v0.6.0-beta.1 — Verified implementation status
 
-This is **real host operations code**, not a simulated demo. It has not yet passed an independent security review or tests on RHEL 9 itself and is therefore **not production-ready**.
+This is **real host operations code**, not a simulated demo. It has not yet passed an independent security review or tests on RHEL itself and is therefore **not production-ready**.
 
 ## Implemented
 
 - Users with viewer, operator and administrator roles, session cookie, CSRF token and login rate limiting.
 - Real SSH connections using OpenSSH `StrictHostKeyChecking=yes` and a pinned known_hosts file.
-- Enrollment fails unless the host can be inspected (only Rocky/Alma/RHEL 9 with active firewalld).
+- Enrollment fails unless the host can be inspected (only Rocky/Alma/RHEL 9 and 10 with active firewalld).
 - Real firewalld zone and port inspection.
 - Real add/remove of ports, firewalld services and source-restricted ports in the runtime ruleset; confirmation commits the same rule to the permanent configuration.
 - Port ranges, with changes refused when firewalld could not undo them exactly.
@@ -31,11 +31,11 @@ This is **real host operations code**, not a simulated demo. It has not yet pass
 - Other firewall rich rules, zone reconfiguration or nftables adapters.
 - Single sign-on, two-factor sign-in, full audit tamper-evidence, credential rotation UI.
 - High availability, migrations, incremental backups, cross-platform target support.
-- Tests on RHEL 9 itself. Automated VM tests cover Rocky 9 and AlmaLinux 9.
+- Tests on RHEL itself. Automated VM tests cover Rocky and AlmaLinux 9 and 10; see the [support matrix](SUPPORT.md).
 
 ## Safety claim limitation
 
-The systemd-run timer is designed to run even after SSH drops. Automated Rocky 9 and AlmaLinux 9 VM tests cover this and a power loss, after which a boot service completes the rollback. It cannot protect against a stopped systemd manager, a host that does not boot, a firewalld that stays down, policy conflicts or malicious host administrators. Never disable host key verification or publish the unaudited control plane on an internet-facing port.
+The systemd-run timer is designed to run even after SSH drops. Automated Rocky and AlmaLinux 9 and 10 VM tests cover this and a power loss, after which a boot service completes the rollback. It cannot protect against a stopped systemd manager, a host that does not boot, a firewalld that stays down, policy conflicts or malicious host administrators. Never disable host key verification or publish the unaudited control plane on an internet-facing port.
 
 ## Image vulnerability policy
 

@@ -16,6 +16,7 @@ from .ssh import Host, RemoteError, SSH
 HELPER = "/usr/local/libexec/nixfence-helper"
 PROTOCOL = 3
 _SUPPORTED = {"rocky", "almalinux", "rhel"}
+_SUPPORTED_RELEASES = {"9", "10"}
 ALREADY_SET = "Host already has the requested state"  # as host/nixfence-helper words it
 _UNKNOWN_BEFORE = -1  # the host has not yet reported the state it recorded before the change
 _STAGING_GRACE = 240  # seconds a stage request may still be running
@@ -47,8 +48,8 @@ def call(ssh: SSH, *args: str) -> dict:
 
 def inspect(host: Host, ssh: SSH) -> dict:
     info = call(ssh, "inspect")
-    if info["os"]["id"] not in _SUPPORTED or info["os"]["version"].split(".")[0] != "9":
-        raise ChangeError("Only Rocky Linux 9, AlmaLinux 9 and RHEL 9 hosts are supported")
+    if info["os"]["id"] not in _SUPPORTED or info["os"]["version"].split(".")[0] not in _SUPPORTED_RELEASES:
+        raise ChangeError("Only Rocky Linux, AlmaLinux and RHEL hosts of release 9 or 10 are supported")
     if info["firewalld"] != "running":
         raise ChangeError("firewalld is not running")
     return {"host": host.name, **{k: v for k, v in info.items() if k not in ("ok", "protocol")}}
