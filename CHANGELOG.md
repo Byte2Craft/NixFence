@@ -4,6 +4,7 @@
 
 - Add users with a viewer, operator or administrator role. The administrator from the installation stays as the built-in account that cannot be removed.
 - The audit trail names the user who did something. Earlier entries keep the name `admin`.
+- Administrators can require that a second person approves every change before it is staged. This is off by default.
 - Everyone has to sign in again after this upgrade. NixFence 0.5 and earlier refuse the upgraded database; the copy made before the upgrade is next to it, ending in `.v1.bak`.
 - Backups contain no users, and restoring one keeps the current users.
 - Signing in no longer resets the count of wrong passwords; the count expires after 15 minutes.

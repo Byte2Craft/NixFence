@@ -6,6 +6,7 @@
 
 - SSH requires previously pinned host keys and key-based login; there is no option to trust an unknown host automatically.
 - Users have a viewer, operator or administrator role. The server checks it on every request, so a changed role or a removed user takes effect at once.
+- An administrator can require that a second person approves every change before it is staged. Confirming, reverting and accepting the state of a host need no approval.
 - The browser UI uses an HTTP-only cookie session, a CSRF token and strict origin checking for write requests.
 - The SSH user may run only the root-owned host helper through sudo. The helper accepts no commands, paths or scripts.
 - A change is never executed before the host has saved the original state and activated a transient systemd rollback timer.
@@ -23,6 +24,7 @@
 - State changes by another administrator during an open transaction may conflict with the rollback.
 - Remote OS crash, stopped firewalld, systemd failure or host compromise can invalidate safety assumptions.
 - Roles apply to the whole installation, not to single hosts or groups. There is no single sign-on or two-factor sign-in; protect the local API and secret mounts.
+- Required approval protects against mistakes and against a single operator. It does not stop an administrator, who can turn it off or add a second account; the audit trail shows both.
 - Wrong passwords are counted per network address. Behind a reverse proxy everyone shares one address, so one person can lock everybody out for five minutes.
 
 ## VM test scenario

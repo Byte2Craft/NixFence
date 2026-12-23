@@ -35,7 +35,7 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 
 - [x] Several users with viewer, operator and administrator roles
 - [x] Audit entries that name the user
-- [ ] Optional approval by a second person before a change
+- [x] Optional approval by a second person before a change
 
 ## 1.0 — Production readiness
 

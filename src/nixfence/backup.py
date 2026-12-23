@@ -33,7 +33,7 @@ def write_backup(db: Database, path: Path) -> None:
     with db.connect() as source, closing(sqlite3.connect(path)) as copy:
         source.backup(copy)
         copy.execute("PRAGMA journal_mode=DELETE")
-        for table in ("settings", "sessions", "login_failures", "users"):
+        for table in ("settings", "sessions", "login_failures", "users", "change_requests"):
             copy.execute(f"DELETE FROM {table}")
         copy.commit()
         copy.execute("VACUUM")  # deleted rows would otherwise stay readable in the file
@@ -53,7 +53,7 @@ def restore_backup(db: Database, path: Path) -> dict[str, int]:
         audit = [tuple(row) for row in live.execute(f"SELECT {','.join(_COLUMNS['audit'])} FROM audit ORDER BY id")]
         known = set(audit)
         rows["audit"] = sorted(audit + [row for row in rows["audit"] if row not in known], key=lambda row: row[0])
-        for table in ("rollouts", "host_groups", "operations", "snapshots", "hosts", "audit"):
+        for table in ("change_requests", "rollouts", "host_groups", "operations", "snapshots", "hosts", "audit"):
             live.execute(f"DELETE FROM {table}")
         try:
             for table, columns in _COLUMNS.items():

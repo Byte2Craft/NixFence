@@ -98,6 +98,19 @@ CREATE TABLE IF NOT EXISTS rollout_hosts (
     claimed_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (rollout_id, host_id)
 );
+CREATE TABLE IF NOT EXISTS change_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    requester_id INTEGER NOT NULL,
+    requested_by TEXT NOT NULL,
+    host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    group_id INTEGER,
+    host_ids TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL,
+    decided_by TEXT,
+    detail TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at INTEGER NOT NULL,

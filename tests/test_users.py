@@ -36,14 +36,14 @@ def test_every_write_is_limited_by_role(team):
     everyone = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout"), ("POST", "/api/auth/password"),
                 ("POST", "/api/v1/hosts/{host_id}/policy/preview"), ("POST", "/api/v1/policies/analyze")}
     operator_only = {path for path in client.app.openapi()["paths"]
-                     if any(part in path for part in ("/changes/", "/drift/accept", "/rollouts", "/operations"))}
+                     if any(part in path for part in ("/changes/", "/drift/accept", "/rollouts", "/operations", "/requests"))}
     refused = {"viewer": set(), "operator": set()}
     routes = {(method.upper(), path) for path, methods in client.app.openapi()["paths"].items() for method in methods}
     for role, found in refused.items():
         user, _ = sign_in(client, f"the-{role}")
         for method, path in routes - everyone:
             url = path.replace("{", "").replace("}", "")
-            for name in ("host_id", "group_id", "rollout_id", "user_id", "operation_id"):
+            for name in ("host_id", "group_id", "rollout_id", "user_id", "operation_id", "request_id"):
                 url = url.replace(name, "999")
             if user.request(method, url).status_code == 403:
                 found.add((method, path))
