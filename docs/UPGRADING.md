@@ -1,7 +1,7 @@
 # Upgrading
 
 1. Resolve open changes in the panel, and finish or cancel a rollout.
-2. Download a backup in the panel under **Backup** (from 0.4 on), and keep a copy of the `secrets` folder. Before 0.4, copy the data volume while the container is stopped.
+2. Download a backup in the panel under **Backup** (from 0.4 on; since 0.10 it is under **Settings**), and keep a copy of the `secrets` folder. Before 0.4, copy the data volume while the container is stopped.
 3. Read the entries of the new release in the [changelog](../CHANGELOG.md). They say when a host needs the installer again.
 4. Get the new version and start it. Replace `VERSION` with the release:
 

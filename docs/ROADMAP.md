@@ -49,6 +49,10 @@ The order below is the plan, not a promise. Every item ships with tests on Rocky
 - [x] Limits on wrong passwords that work behind a reverse proxy
 - [x] Read-only API tokens for other monitoring tools
 
+## 0.10 — Easier to use
+
+- [x] A panel with separate pages, plain words and a phone layout
+
 ## 1.0 — Production readiness
 
 - [ ] Independent security review of the control plane and the host helper
