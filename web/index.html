@@ -4,12 +4,13 @@
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="NixFence Community: firewall and SELinux changes on Linux hosts that undo themselves unless you keep them.">
 <title>NixFence</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head><body>
 <main id="auth-screen" class="auth-screen" hidden>
   <form class="auth-card" id="login-form">
-    <div class="brand"><span class="logo" aria-hidden="true">NF</span><strong>NixFence</strong></div>
+    <div class="brand"><svg class="logo" viewBox="0 0 34 34" aria-hidden="true"><path fill="currentColor" d="M1 34V9l4-6 4 6v5h4V9l4-6 4 6v5h4V9l4-6 4 6v25h-8v-6h-4v6h-8v-6H9v6zM9 18v6h4v-6zm12 0v6h4v-6z"/></svg><strong>NixFence</strong></div>
     <h1>Sign in</h1>
     <label>User name <input id="login-user" value="admin" autocomplete="username" required></label>
     <label>Password <input id="login-pass" type="password" autocomplete="current-password" required></label>
@@ -21,7 +22,7 @@
 </main>
 <div id="app" hidden>
   <header class="side">
-    <a class="brand" href="#/hosts"><span class="logo" aria-hidden="true">NF</span><strong>NixFence</strong></a>
+    <a class="brand" href="#/hosts"><svg class="logo" viewBox="0 0 34 34" aria-hidden="true"><path fill="currentColor" d="M1 34V9l4-6 4 6v5h4V9l4-6 4 6v5h4V9l4-6 4 6v25h-8v-6h-4v6h-8v-6H9v6zM9 18v6h4v-6zm12 0v6h4v-6z"/></svg><strong>NixFence</strong></a>
     <nav id="nav" aria-label="Main"></nav>
     <div class="who"><a href="#/account" id="who"></a><button type="button" id="logout" class="link">Sign out</button></div>
   </header>
@@ -31,5 +32,6 @@
     <footer><span id="version"></span> <a href="https://github.com/Byte2Craft/NixFence" target="_blank" rel="noopener noreferrer">Source and help on GitHub</a></footer>
   </main>
 </div>
+<div id="busy" class="bar open" hidden><i></i></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 </body></html>

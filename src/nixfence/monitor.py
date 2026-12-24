@@ -92,6 +92,11 @@ def send(db: Database, text: str) -> bool:
     return True
 
 
+def describe(changes: list[dict]) -> list[str]:
+    return [f"{change['item']} {sign}{entry}" for change in changes
+            for sign, key in (("+", "added"), ("-", "removed")) for entry in change[key]]
+
+
 def _look(db: Database, host: Host, ssh: SSH) -> tuple[str, list[str]] | None:
     """The status of one host with its differences or error; None if a change is open."""
     if db.unresolved(host.id):
@@ -104,8 +109,7 @@ def _look(db: Database, host: Host, ssh: SSH) -> tuple[str, list[str]] | None:
     except (ChangeError, RemoteError, OSError) as exc:
         status, lines = "unreachable", [str(exc)[:300]]
     else:
-        lines = [f"{change['item']} {sign}{entry}" for change in out["changes"]
-                 for sign, key in (("+", "added"), ("-", "removed")) for entry in change[key]]
+        lines = describe(out["changes"])
         status = "changed" if lines else "ok"
     after = db.latest_snapshot(host.id)
     if db.unresolved(host.id) or not after or after["id"] != before["id"]:
@@ -114,14 +118,17 @@ def _look(db: Database, host: Host, ssh: SSH) -> tuple[str, list[str]] | None:
 
 
 def record(db: Database, host_id: int, status: str, lines: list[str]) -> bool:
-    """Store the latest result; whether the status is another one than before."""
+    """Store the latest result, and add it to the audit trail when it is news. Returns whether it was."""
     old = db.one("SELECT status FROM host_checks WHERE host_id=?", (host_id,))
     if not db.one("SELECT 1 FROM hosts WHERE id=?", (host_id,)):
         return False  # removed meanwhile
     db.execute("INSERT INTO host_checks (host_id,checked_at,status,detail) VALUES (?,?,?,?) ON CONFLICT(host_id) "
                "DO UPDATE SET checked_at=excluded.checked_at, status=excluded.status, detail=excluded.detail",
                (host_id, int(time.time()), status, json.dumps(lines[:100])))
-    return status != (old["status"] if old else "ok")
+    news = status != (old["status"] if old else "ok")
+    if news:
+        db.audit(_AUDIT[status], host_id=host_id, detail={"found": lines[:_LINES]})
+    return news
 
 
 def run(db: Database, ssh_factory: Callable[[Host], SSH], wait: Callable[[float], object]) -> None:
@@ -145,8 +152,8 @@ def run(db: Database, ssh_factory: Callable[[Host], SSH], wait: Callable[[float]
         list(pool.map(look, doubtful))
     for host in hosts:
         result = results[host.id]
-        if result and record(db, host.id, *result):
-            db.audit(_AUDIT[result[0]], host_id=host.id, detail={"found": result[1][:_LINES]})
+        if result:
+            record(db, host.id, *result)
     _report(db)
 
 

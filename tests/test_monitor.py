@@ -66,6 +66,23 @@ def test_reports_each_situation_once(watched, hook):
     assert rows == [{"actor": "system", "action": "host_changed_outside"}]
 
 
+def test_a_look_in_the_panel_counts_too(watched, hook):
+    client, db, fake, host_id, run = watched
+
+    def status():
+        return client.get("/api/v1/hosts").json()["items"][0]["check"]["status"]
+    fake.rules["service"][False].add("ftp")
+    for _ in range(2):
+        assert client.get(f"/api/v1/hosts/{host_id}/drift").status_code == 200
+    assert status() == "changed" and hook.seen == []
+    assert [row["actor"] for row in db.rows("SELECT actor FROM audit WHERE action='host_changed_outside'")] == ["admin"]
+    run()
+    assert len(hook.seen) == 1  # the message still goes out with the next scheduled check
+    fake.drop_reply = True
+    assert client.get(f"/api/v1/hosts/{host_id}/drift").status_code == 502
+    assert status() == "unreachable"
+
+
 def test_unreachable_host_and_short_problems(watched, hook):
     _client, _db, fake, _host_id, run = watched
     def back():
