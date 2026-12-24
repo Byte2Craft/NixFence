@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.10.0-beta.1 (not production validated)
+
+- Upgrading from 0.9 needs no change on the hosts.
 
 - The panel is new: one page for each host instead of one long page, plain words, a light and a dark look, and a layout that works on phones.
 - A change that waits for you is shown on top of every page with the time left, **Keep it** and **Undo**.
+- The firewall of a host is drawn as a fence. Each open gate is a service or port, and shows who may come in.
+- Progress is shown while a host is read, all hosts are checked, a group is changed, or a change waits to be undone.
+- **Check all now** compares every host with its saved state. Opening a host updates its status in the list too, and a new finding is added to the activity.
 - Common SSH problems are explained when a host cannot be added or read.
 
 ## 0.9.0-beta.1 (not production validated)

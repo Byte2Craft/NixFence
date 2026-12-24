@@ -548,12 +548,14 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         h = load_host(host_id)
         try:
             out = drift.check(db, h, ssh_factory(h))
-            if out["expected"] and not out["changes"]:
-                monitor.record(db, host_id, "ok", [])
+            if out["expected"]:
+                lines = monitor.describe(out["changes"])
+                monitor.record(db, host_id, "changed" if lines else "ok", lines)
             return out
         except ChangeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except RemoteError as exc:
+            monitor.record(db, host_id, "unreachable", [str(exc)[:300]])
             raise HTTPException(502, str(exc)) from exc
 
     @app.post("/api/v1/hosts/{host_id}/drift/accept")

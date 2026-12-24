@@ -27,7 +27,25 @@ function h(name, props, ...children) {
 const can = (role) => ROLES.indexOf(me.role) >= ROLES.indexOf(role);
 const button = (label, onclick, kind = '') => h('button', {type: 'button', className: kind, onclick}, label);
 const when = (seconds) => new Date(seconds * 1000).toLocaleString();
-const pill = (label, kind = '') => h('span.pill', {className: `pill ${kind}`}, label);
+const pill = (label, kind = '') => h('span', {className: `state ${kind}`}, label);
+// A bar that fills (or empties) between two moments; tick() moves it.
+function timeBar(from, until, empties) {
+  const bar = h('div', {className: `bar${empties ? ' tape' : ''}`, 'aria-hidden': 'true', 'data-from': from, 'data-end': until, 'data-empties': empties}, h('i'));
+  moveBar(bar); return bar;
+}
+function moveBar(bar) {
+  const from = Number(bar.dataset.from), part = Math.min(1, Math.max(0, (Date.now() / 1000 - from) / Math.max(1, Number(bar.dataset.end) - from)));
+  bar.firstChild.style.width = `${100 * ('empties' in bar.dataset ? 1 - part : part)}%`;
+}
+function progressBar(part) { const bar = h('div.bar', {}, h('i')); bar.firstChild.style.width = `${100 * part}%`; return bar; }
+// One field for each step: [label, 'done' | 'now' | 'wait' | 'bad' | ''].
+const steps = (items) => h('ol.steps', {}, items.map(([label, state]) => h('li', {className: state}, label)));
+// The line on top of the window while something runs that has no known end.
+let busy = 0;
+async function working(promise) {
+  busy += 1; const timer = setTimeout(() => { $('busy').hidden = false; }, 250);
+  try { return await promise; } finally { clearTimeout(timer); busy -= 1; if (!busy) $('busy').hidden = true; }
+}
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 function ago(seconds) {
   const minutes = Math.round((Date.now() / 1000 - seconds) / 60);
@@ -49,15 +67,17 @@ $('toast').addEventListener('click', () => toast(''));
 // A form in a dialog. onSubmit may throw: the message is shown and the dialog stays open.
 function openForm({title, body, submit, onSubmit, kind = 'primary', cancel = 'Cancel'}) {
   const error = h('p.error', {role: 'alert'}), send = h('button', {type: 'submit', className: kind}, submit);
+  const progress = h('div.bar.open', {hidden: true}, h('i'));
   const close = () => { dialog.close(); dialog.remove(); };
   const form = h('form', {onsubmit: async (event) => {
     event.preventDefault();
     if (send.disabled) return;
-    send.disabled = true; send.textContent = 'Working...'; error.textContent = '';
+    send.disabled = true; error.textContent = ''; progress.hidden = false;
+    const began = Date.now(), clock = setInterval(() => { send.textContent = `${Math.round((Date.now() - began) / 1000)} s...`; }, 1000);
     try { if (await onSubmit() !== false) close(); }
     catch (problem) { error.textContent = friendly(problem.message); }
-    send.disabled = false; send.textContent = submit;
-  }}, h('h2', {}, title), body, error, h('div.actions', {}, cancel && button(cancel, close), send));
+    clearInterval(clock); progress.hidden = true; send.disabled = false; send.textContent = submit;
+  }}, h('h2', {}, title), body, error, progress, h('div.actions', {}, cancel && button(cancel, close), send));
   const dialog = h('dialog', {'aria-label': title, oncancel: (event) => { event.preventDefault(); if (!send.disabled) close(); }}, form);
   document.body.append(dialog);
   dialog.showModal();
@@ -109,7 +129,7 @@ async function reload() {
 }
 // Run a request, show the outcome and refresh the page.
 async function act(work, done) {
-  try { const out = await work(); if (done) toast(typeof done === 'function' ? done(out) : done); }
+  try { const out = await working(work()); if (done) toast(typeof done === 'function' ? done(out) : done); }
   catch (error) { toast(friendly(error.message), true); }
   if (csrf) await reload().catch(() => {});
 }
@@ -174,26 +194,27 @@ function differences(changes) {
 function clock(until) { return h('span.clock', {'data-until': until}, timeLeft(until)); }
 function timeLeft(until) {
   const left = Math.max(0, Math.round(until - Date.now() / 1000));
-  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const minutes = `${Math.floor(left / 60) % 60}`, seconds = String(left % 60).padStart(2, '0');
+  return left < 3600 ? `${minutes}:${seconds}` : `${Math.floor(left / 3600)}:${minutes.padStart(2, '0')}:${seconds}`;
 }
-function tick() { for (const el of document.querySelectorAll('[data-until]')) el.textContent = timeLeft(Number(el.dataset.until)); }
+function tick() { for (const el of document.querySelectorAll('[data-until]')) el.textContent = timeLeft(Number(el.dataset.until)); for (const bar of document.querySelectorAll('[data-from]')) moveBar(bar); }
 
 function attention() {
   const operator = can('operator'), cards = [];
-  const card = (kind, title, text, ...actions) => cards.push(h('div', {className: `notice ${kind}`},
-    h('div.head', {}, h('div', {}, h('strong', {}, title), h('span', {}, text)), h('div.actions', {}, actions))));
+  const card = (kind, title, text, bar, ...actions) => cards.push(h('div', {className: `notice ${kind}`}, bar?.className.includes('tape') && bar,
+    h('div.head', {}, h('div', {}, h('strong', {}, title), h('span', {}, text)), h('div.actions', {}, actions)), !bar?.className.includes('tape') && bar));
   for (const op of data.operations.filter(item => UNRESOLVED.includes(item.status))) {
     const title = `${hostName(op.host_id)}: ${describe(op)}`;
     const undo = operator && button('Undo', () => resolve(op, 'revert'));
     if (op.status === 'pending') {
-      card('wait', title, ['The change is active. Does everything still work? It is undone by itself in ', clock(op.expires_at), '.'],
+      card('wait', title, ['The change is active. Does everything still work? It is undone by itself in ', clock(op.expires_at), '.'], timeBar(op.created_at, op.expires_at, true),
         undo, operator && button('Keep it', () => resolve(op, 'confirm'), 'primary'));
     } else if (op.status === 'needs_review') {
-      card('bad', title, `NixFence does not know how this ended. ${op.detail}`, undo, operator && button('Ask the host', () => resolve(op, 'verify'), 'primary'));
-    } else card('wait', title, `${STATES[op.status][0]}...`, undo, operator && button('Ask the host', () => resolve(op, 'verify')));
+      card('bad', title, `NixFence does not know how this ended. ${op.detail}`, null, undo, operator && button('Ask the host', () => resolve(op, 'verify'), 'primary'));
+    } else card('wait', title, `${STATES[op.status][0]}...`, h('div.bar.open', {}, h('i')), undo, operator && button('Ask the host', () => resolve(op, 'verify')));
   }
   for (const request of data.requests.filter(item => item.status === 'waiting')) {
-    card('wait', `${request.own ? 'You asked' : `${request.requested_by} asks`}: ${describe(request.operation)}`, `${requestHosts(request)}. ${request.own ? 'Somebody else has to approve it. ' : ''}Nothing was changed yet.`,
+    card('wait', `${request.own ? 'You asked' : `${request.requested_by} asks`}: ${describe(request.operation)}`, `${requestHosts(request)}. ${request.own ? 'Somebody else has to approve it. ' : ''}Nothing was changed yet.`, null,
       operator && button(request.own ? 'Withdraw' : 'Reject', () => decide(request, 'reject')),
       operator && !request.own && button('Approve', () => decide(request, 'approve'), 'primary'));
   }
@@ -201,6 +222,7 @@ function attention() {
     const texts = {canary: 'Check the first host. When you keep its change, you can continue with the others.',
       ready: `The first host works. Left: ${waitingHosts(rollout).join(', ')}.`, busy: 'Changing the hosts one by one. Keep this page open.'};
     card('wait', `Group ${rollout.group_name}: ${describe(rollout)}`, texts[running ? 'busy' : rollout.phase],
+      steps(rollout.hosts.map(item => [item.name, running && item.name === waitingHosts(rollout)[0] ? 'now' : {confirmed: 'done', unchanged: 'done', running: 'now', staged: 'wait', failed: 'bad'}[item.status] || ''])),
       operator && rollout.phase !== 'busy' && !running && button('Stop here', () => cancelRollout(rollout)),
       operator && rollout.phase === 'ready' && !running && button('Continue', () => continueRollout(rollout), 'primary'));
   }
@@ -226,7 +248,7 @@ function continueRollout(rollout) {
     onSubmit: () => { runRollout(rollout); }});
 }
 async function runRollout(state) {
-  running = true;
+  running = true; render();
   try {
     while (state.phase === 'ready' && csrf) {
       toast(`Changing ${waitingHosts(state)[0]}...`);
@@ -244,7 +266,14 @@ function cancelRollout(rollout) {
 
 /* ---------- Making a change ---------- */
 
-function timerField() { return field('Undo by itself after', options([[180, '3 minutes'], [300, '5 minutes'], [600, '10 minutes']], '300'), 'If you lose access or forget it, the host restores itself.'); }
+function timerField() {
+  const value = h('input', {type: 'hidden', value: '300'}), buttons = [[180, '3 minutes'], [300, '5 minutes'], [600, '10 minutes']].map(([seconds, label]) => h('button', {type: 'button', 'aria-pressed': String(seconds === 300), onclick: (event) => {
+    value.value = String(seconds);
+    for (const each of buttons) each.setAttribute('aria-pressed', String(each === event.currentTarget));
+  }}, label));
+  const node = h('div', {role: 'group', 'aria-label': 'Undo by itself after'}, h('strong.small', {}, 'Undo by itself after'), h('div.modes', {}, buttons), h('p.hint', {}, 'If you lose access or forget it, the host restores itself.'), value);
+  return {node, seconds: () => Number(value.value)};
+}
 function targetField(id) {
   const groups = data.groups.filter(group => group.host_ids.includes(id) && group.host_ids.length > 1);
   const select = options([['', `Only ${hostName(id)}`], ...groups.map(group => [group.id, `Group ${group.name}, ${hostName(id)} first`])], '');
@@ -268,7 +297,7 @@ function allowForm(id) {
   const port = h('input', {id: 'allow-port', placeholder: '8443 or 8000-8010', autocomplete: 'off', inputMode: 'text', pattern: '\\s*\\d{1,5}\\s*(-\\s*\\d{1,5}\\s*)?'});
   const protocol = options([['tcp', 'TCP (most programs)'], ['udp', 'UDP']], 'tcp'), source = h('input', {placeholder: 'Anyone', autocomplete: 'off'});
   const quick = h('div.quick', {}, ['https', 'http', 'ssh', 'postgresql', 'mysql'].filter(name => host.info.services.includes(name))
-    .map(name => button(SERVICES[name], () => { service.value = name; })));
+    .map(name => button(SERVICES[name], () => { service.value = name; tell(); })));
   const byService = h('div.block', {}, quick, field('Service', service), list);
   const byPort = h('div.block', {}, h('div.pair', {}, field('Port or range', port), field('Protocol', protocol)),
     field('Who may connect', source, 'Leave empty for anyone, or enter an address or network such as 10.0.0.0/8.'));
@@ -278,12 +307,20 @@ function allowForm(id) {
     services = value; byService.hidden = !value; byPort.hidden = value;
     service.required = value; port.required = !value;
     modes[0].setAttribute('aria-pressed', value); modes[1].setAttribute('aria-pressed', !value);
+    tell();
   }
+  const says = h('p.says', {'aria-live': 'polite'});
+  function tell() {
+    const name = service.value.trim(), ports = port.value.replace(/\s/g, '');
+    const what = services ? name && (SERVICES[name] || name) : /^\d+(-\d+)?$/.test(ports) && `${ports.includes('-') ? 'ports' : 'port'} ${ports}/${protocol.value}`;
+    says.textContent = what ? `${services || !source.value.trim() ? 'Anyone who can reach' : `Only ${source.value.trim()} on the way to`} ${hostName(id)} can then use ${what}.` : 'Choose what to let in.';
+  }
+  for (const input of [service, port, protocol, source]) input.addEventListener('input', tell);
   mode(true);
   openForm({title: `Allow something in on ${hostName(id)}`, submit: data.settings.require_approval ? 'Ask for approval' : 'Allow it',
-    body: [h('div.modes', {}, modes), byService, byPort, where.node, timer],
+    body: [h('div.modes', {}, modes), byService, byPort, says, where.node, timer.node],
     onSubmit: () => {
-      const common = {zone: host.zone, allow: true, rollback_seconds: Number(timer.querySelector('select').value)};
+      const common = {zone: host.zone, allow: true, rollback_seconds: timer.seconds()};
       if (services) return tryChange(id, 'service', {...common, service: service.value.trim()}, where.select.value);
       return tryChange(id, 'firewall', {...common, ...parsePorts(port.value.replace(/\s/g, '')), protocol: protocol.value,
         ...(source.value.trim() ? {source: source.value.trim()} : {})}, where.select.value);
@@ -291,8 +328,8 @@ function allowForm(id) {
 }
 function changeForm(id, path, body, title, text) {
   const timer = timerField(), where = targetField(id);
-  openForm({title, submit: data.settings.require_approval ? 'Ask for approval' : /^(Stop allowing|Turn on|Turn off)/.exec(title)?.[0] || 'Allow it', body: [text && h('p', {}, text), where.node, timer],
-    onSubmit: () => tryChange(id, path, {...body, rollback_seconds: Number(timer.querySelector('select').value)}, where.select.value)});
+  openForm({title, submit: data.settings.require_approval ? 'Ask for approval' : /^(Stop allowing|Turn on|Turn off)/.exec(title)?.[0] || 'Allow it', body: [text && h('p', {}, text), where.node, timer.node],
+    onSubmit: () => tryChange(id, path, {...body, rollback_seconds: timer.seconds()}, where.select.value)});
 }
 function blockForm(id, target) {
   changeForm(id, target.service ? 'service' : 'firewall', {zone: host.zone, ...target, allow: false}, `Stop allowing ${ruleName(target)}?`,
@@ -315,13 +352,32 @@ function sourceTarget(entry) {
 
 /* ---------- Hosts ---------- */
 
-// What was just seen on the open host counts more than the last regular check.
-const checkStatus = (item) => host.id === item.id && host.drift?.changes?.length ? 'changed' : item.check?.status;
 function hostPill(item) {
+  if (checking?.now.has(item.id)) return pill('checking...');
   if (data.operations.some(op => op.host_id === item.id && UNRESOLVED.includes(op.status))) return pill('change waiting', 'wait');
-  const status = checkStatus(item);
+  const status = item.check?.status;
   return status === 'ok' ? pill('as expected', 'good') : status === 'changed' ? pill('changed outside NixFence', 'wait')
     : status === 'unreachable' ? pill('could not be reached', 'bad') : pill('not checked yet');
+}
+// Compare every host with its saved state now, a few at a time.
+let checking = null;
+async function checkAll() {
+  const queue = data.hosts.map(item => item.id);
+  checking = {total: queue.length, done: 0, now: new Set()};
+  const worker = async () => {
+    for (let id = queue.shift(); id !== undefined && csrf; id = queue.shift()) {
+      checking.now.add(id); render(true);
+      try { await v1(`hosts/${id}/drift`); } catch (_) { /* The server keeps the result for the list. */ }
+      checking.now.delete(id); checking.done += 1;
+      if (csrf) await reload().catch(() => {});
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  checking = null;
+  if (!csrf) return;
+  render(true);
+  const bad = data.hosts.filter(item => ['changed', 'unreachable'].includes(item.check?.status)).length;
+  toast(bad ? `${plural(bad, 'host')} ${bad === 1 ? 'needs' : 'need'} a look.` : 'Every host is as expected.');
 }
 function hostsPage() {
   const add = can('administrator') && button('Add host', addHost, 'primary');
@@ -333,13 +389,17 @@ function hostsPage() {
         h('li', {}, 'Add the host here.')),
       h('div.actions', {}, add, h('a', {href: `${REPO}/HOST_PREPARATION.md`, target: '_blank', rel: 'noopener noreferrer'}, 'Step-by-step guide')))];
   }
-  const troubled = data.hosts.filter(item => ['changed', 'unreachable'].includes(checkStatus(item))).length;
+  const troubled = data.hosts.filter(item => ['changed', 'unreachable'].includes(item.check?.status)).length;
   const summary = troubled ? `${troubled} of ${plural(data.hosts.length, 'host')} ${troubled === 1 ? 'needs' : 'need'} a look.` : `${plural(data.hosts.length, 'host')}.`;
-  return [h('div.head', {}, h('div', {}, h('h1', {tabIndex: -1}, 'Hosts'), h('p.soft', {}, summary)), add),
+  return [h('div.head', {}, h('div', {}, h('h1', {tabIndex: -1}, 'Hosts'), h('p.soft', {role: 'status'}, checking ? `Checking, ${checking.done} of ${checking.total} done` : summary)),
+    h('div.actions', {}, h('button', {type: 'button', id: 'check-all', disabled: Boolean(checking), onclick: checkAll}, 'Check all now'), add)),
+    checking && progressBar(checking.done / checking.total),
     h('ul.list', {}, data.hosts.map(item => h('li', {},
       h('a.what', {href: `#/hosts/${item.id}`}, h('strong', {}, item.name),
         h('span.soft', {}, [item.address, ...data.groups.filter(group => group.host_ids.includes(item.id)).map(group => `group ${group.name}`),
-          item.check ? `checked ${ago(item.check.checked_at)}` : ''].filter(Boolean).join(' · '))), hostPill(item)))),
+          item.check ? `checked ${ago(item.check.checked_at)}` : ''].filter(Boolean).join(' · '))), hostPill(item), checking?.now.has(item.id) && h('div.bar.open', {}, h('i'))))),
+    data.monitoring.minutes > 0 && data.monitoring.last_run > 0 && h('div.block', {}, h('p.hint', {}, 'Next regular check in ', clock(data.monitoring.last_run + data.monitoring.minutes * 60)),
+      timeBar(data.monitoring.last_run, data.monitoring.last_run + data.monitoring.minutes * 60)),
     !data.monitoring.minutes && h('p.hint', {}, 'Hosts are checked only when you open them. ',
       can('administrator') && h('a', {href: '#/settings/checks'}, 'Check them regularly'))];
 }
@@ -365,16 +425,18 @@ function removeHost(item) {
 }
 
 // Every answer belongs to the host object it was asked for; a late one for another host is dropped.
+const READING = ['Connect', 'Read the rules', 'Compare with the saved state'];
 async function openHost(id) {
-  host = {id, loading: true}; render();
-  const mine = host;
+  host = {id, step: 0}; render();
+  const mine = host, next = (step) => { mine.step = step; if (mine === host) render(); };
   try {
     const info = await v1(`hosts/${id}/inspect`);
-    Object.assign(mine, {info, zone: info.default_zone});
-    mine.rules = await v1(`hosts/${id}/firewall?zone=${encodeURIComponent(mine.zone)}`);
+    Object.assign(mine, {info, zone: info.default_zone}); next(1);
+    mine.rules = await v1(`hosts/${id}/firewall?zone=${encodeURIComponent(mine.zone)}`); next(2);
+    await loadState(mine);
   } catch (error) { mine.error = error.message; }
-  mine.loading = false; if (mine === host) render();
-  if (!mine.error) await loadState(mine);
+  next(3);
+  await reload().catch(() => {});
 }
 async function loadState(mine) {
   const open = data.operations.some(op => op.host_id === mine.id && UNRESOLVED.includes(op.status));
@@ -392,10 +454,12 @@ async function compare(mine) {
 async function refreshHost(id) {
   if (host.id !== id || !host.info) return;
   const mine = host;
+  await working((async () => {
   try { mine.rules = await v1(`hosts/${id}/firewall?zone=${encodeURIComponent(mine.zone)}`); if (mine.booleans) mine.booleans = (await v1(`hosts/${id}/selinux/booleans`)).items; }
   catch (error) { toast(friendly(error.message), true); }
   await loadState(mine);
   if (mine.policy) await previewPolicy(mine);
+  })());
 }
 function hostPage(id, tab) {
   const item = data.hosts.find(entry => entry.id === id);
@@ -404,11 +468,12 @@ function hostPage(id, tab) {
   const head = h('div.head', {}, h('div', {}, h('a.small', {href: '#/hosts'}, 'All hosts'), h('h1', {tabIndex: -1}, item.name),
     h('p.soft', {}, [host.info?.os.name, item.address, host.info && `SELinux ${host.info.selinux.toLowerCase()}`].filter(Boolean).join(' · '))),
   h('div.actions', {}, button('Refresh', () => openHost(id)), can('administrator') && button('Remove', () => removeHost(item))));
-  if (host.loading) return [head, h('p.soft', {role: 'status'}, 'Reading the host...')];
+  const reading = host.step < 3 && h('div', {role: 'status'}, steps(READING.map((label, index) => [label, index < host.step ? 'done' : index === host.step ? 'now' : ''])));
+  if (!host.rules && !host.error) return [head, reading];
   if (host.error) return [head, h('div.notice.bad', {}, h('strong', {}, 'The host could not be read'), h('p', {}, friendly(host.error)), h('div.actions', {}, button('Try again', () => openHost(id))))];
   const tabs = {firewall: ['Firewall', firewallTab], selinux: ['SELinux', selinuxTab], history: ['History', historyTab], policy: ['Policy file', policyTab]};
   const current = tabs[tab] ? tab : 'firewall';
-  return [head, driftNotice(id), h('div.tabs', {}, Object.entries(tabs).map(([key, [label]]) => h('a', {href: `#/hosts/${id}/${key}`, 'aria-current': key === current && 'page'}, label))), ...tabs[current][1](id)];
+  return [head, reading, driftNotice(id), h('div.tabs', {}, Object.entries(tabs).map(([key, [label]]) => h('a', {href: `#/hosts/${id}/${key}`, 'aria-current': key === current && 'page'}, label))), ...tabs[current][1](id)];
 }
 function driftNotice(id) {
   const drift = host.drift;
@@ -419,8 +484,22 @@ function driftNotice(id) {
   if (!drift.changes.length) return null;
   return h('div.notice.wait', {}, h('strong', {}, 'Somebody changed this host outside NixFence'), differences(drift.changes), h('div.actions', {}, accept));
 }
+// The fence shows what the host lets in at this moment; a gate and its row in the list light up together.
+const SHORT = {http: 'HTTP', https: 'HTTPS', ssh: 'SSH', cockpit: 'Cockpit', dns: 'DNS', ftp: 'FTP', smtp: 'SMTP', nfs: 'NFS', mysql: 'MySQL', postgresql: 'PostgreSQL', samba: 'Samba'};
+function fence(id, gates, special) {
+  const light = (key, on) => { for (const el of $('page').querySelectorAll(`[data-rule="${CSS.escape(key)}"]`)) el.classList.toggle('lit', on); };
+  const pending = data.operations.some(op => op.host_id === id && op.status === 'pending');
+  return h('div.yard', {}, h('div.out', {}, h('span', {}, 'Network'), h('span.soft', {}, special ? `${plural(special, 'special rule')} not drawn` : '')),
+    h('ul.fence', {'aria-label': 'Open gates'}, gates.map(({key, target, now, later, fresh}) => h('li', {}, h('button', {type: 'button', className: `gate${now ? '' : ' shut'}${now && !later && pending ? ' temp' : ''}${fresh ? ' fresh' : ''}`, 'data-rule': key,
+      title: ruleName(target), onmouseenter: () => light(key, true), onmouseleave: () => light(key, false), onfocus: () => light(key, true), onblur: () => light(key, false),
+      onclick: () => $('page').querySelector(`li[data-rule="${CSS.escape(key)}"]`).scrollIntoView({block: 'center', behavior: 'smooth'})},
+    h('span', {}, target.service ? SHORT[target.service] || target.service : `${target.port}${target.port_end ? `-${target.port_end}` : ''}/${target.protocol}`),
+    h('span.hint', {}, now ? target.source || 'anyone' : 'after a reboot'), h('span.hole', {'aria-hidden': 'true'}, h('i')))))),
+    h('div.in', {}, h('span', {}, hostName(id)), h('span.soft', {}, gates.some(gate => gate.now) ? `${plural(gates.filter(gate => gate.now).length, 'gate')} open` : 'No gate open')));
+}
 function firewallTab(id) {
-  const {info, rules} = host, rows = [];
+  const {info, rules} = host, rows = [], gates = [], before = host.seen;
+  let special = 0;
   const active = data.operations.some(op => op.host_id === id && UNRESOLVED.includes(op.status));
   const sshPort = data.hosts.find(item => item.id === id).ssh_port;
   const needed = (target) => target.service ? target.service === 'ssh' && sshPort === 22
@@ -429,16 +508,20 @@ function firewallTab(id) {
     const entries = [...new Set([...list.runtime, ...list.permanent])].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
     for (const entry of entries) {
       const target = toTarget(entry), now = list.runtime.includes(entry), later = list.permanent.includes(entry);
-      rows.push(h('li', {}, h('div.what', {}, h('strong', {}, target ? ruleName(target) : 'Special rule'),
+      const fresh = Boolean(before && before.zone === host.zone && !before.rules.includes(entry) && now);
+      if (target) gates.push({key: entry, target, now, later, fresh}); else special += 1;
+      rows.push(h('li', {'data-rule': entry, className: fresh ? 'fresh' : ''}, h('div.what', {}, h('strong', {}, target ? ruleName(target) : 'Special rule'),
         !target ? h('code', {}, entry) : target.service && SERVICES[target.service] && h('span.soft', {}, target.service)),
       now && !later && pill('only until a reboot', 'wait'), !now && later && pill('only after a reboot', 'wait'),
       target && (needed(target) ? h('span.soft.small', {}, 'needed by NixFence') : can('operator')
         && h('button', {type: 'button', disabled: active, onclick: () => blockForm(id, target)}, 'Stop allowing'))));
     }
   }
+  host.seen = {zone: host.zone, rules: gates.filter(gate => gate.now).map(gate => gate.key)};
   const zones = info.zones.map(name => [name, name === info.default_zone ? `${name} (default)` : name]);
   return [h('div.head', {}, h('div', {}, h('h2', {}, 'Allowed in'), h('p.soft', {}, 'Everything else is refused, unless a special rule or another zone says otherwise.')),
     can('operator') && h('button.primary', {type: 'button', disabled: active, title: active ? 'Keep or undo the open change first' : '', onclick: () => allowForm(id)}, 'Allow something')),
+  host.zone !== 'trusted' && fence(id, gates, special),
   host.zone === 'trusted' && h('div.notice.wait', {}, h('p', {}, 'The zone trusted accepts every connection, whatever is listed here.')),
   rows.length ? h('ul.list', {}, rows) : h('div.empty', {}, h('p', {}, `No rules in the zone ${host.zone}.`)),
   h('div.pick', {}, field('Zone', h('select', {id: 'zone', value: host.zone, onchange: (event) => showZone(event.target.value)}, zones.map(([value, label]) => h('option', {value}, label))),
@@ -687,7 +770,7 @@ function render(force = false) {
   if (!data) return;
   const [, page = 'hosts', first, second] = location.hash.split('/');
   // Nothing new: leave the page alone, so that nobody loses their place.
-  const state = JSON.stringify([location.hash, data, host, me, running]);
+  const state = JSON.stringify([location.hash, data, {...host, seen: null}, me, running]);
   if (state === shown && !force) return;
   shown = state;
   $('nav').replaceChildren(...NAV.filter(([, , role]) => !role || can(role)).map(([key, label]) => h('a', {href: `#/${key}`, 'aria-current': key === page && 'page'}, label)));
